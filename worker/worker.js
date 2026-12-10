@@ -26,6 +26,12 @@ const redisConnection = {
 
 const CHECKEMAIL_URL = process.env.CHECKEMAIL_INTERNAL_URL || 'http://checkemail-docker-web-1:3000/api/v1/verify';
 const MAILWIZZ_URL = process.env.MAILWIZZ_INTERNAL_URL || 'http://php-site-03/api';
+const CHECKEMAIL_ATTEMPTS = 3;
+const CHECKEMAIL_RETRY_MS = 500;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function mapVerdict(v) {
   const s = String(v || '').toUpperCase();
@@ -34,14 +40,37 @@ function mapVerdict(v) {
   return 'review';
 }
 
+/** Policy: campaign drops review; transactional keeps review. BLOCK never sends. */
+function shouldSendAfterVerify(mapped, mode) {
+  if (mapped === 'allow') return true;
+  if (mapped === 'block') return false;
+  return mode === 'transactional';
+}
+
 async function verifyEmailInternal(email) {
-  const res = await fetch(CHECKEMAIL_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Internal-Service': 'sendemail-worker' },
-    body: JSON.stringify({ email })
-  });
-  if (!res.ok) throw new Error(`checkemail HTTP ${res.status}`);
-  return res.json();
+  let lastErr;
+  for (let attempt = 1; attempt <= CHECKEMAIL_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(CHECKEMAIL_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Service': 'sendemail-worker' },
+        body: JSON.stringify({ email })
+      });
+      if (!res.ok) throw new Error(`checkemail HTTP ${res.status}`);
+      const data = await res.json();
+      const verdict = String(data?.verdict || '').toUpperCase();
+      const reason = String(data?.reason || '').toUpperCase();
+      // Infra / DNSBL lookup failure: retry then stop the dispatch (do not fail-open).
+      if (verdict === 'UNKNOWN' && reason === 'LOOKUP_FAILED') {
+        throw new Error('checkemail LOOKUP_FAILED');
+      }
+      return data;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < CHECKEMAIL_ATTEMPTS) await sleep(CHECKEMAIL_RETRY_MS * attempt);
+    }
+  }
+  throw lastErr || new Error('checkemail unavailable');
 }
 
 async function mwPostForm(endpoint, apiKey, params) {
@@ -87,15 +116,24 @@ const dispatchWorker = new Worker('email-dispatch', async (job) => {
       const checked = [];
       for (const addr of valid) {
         const res = await verifyEmailInternal(addr);
-        if (mapVerdict(res.verdict) !== 'block') {
+        const verdict = String(res?.verdict || '').toUpperCase();
+        const reason = String(res?.reason || '').toUpperCase();
+        // Illegal / unsupported address: never send (either mode).
+        let mapped = mapVerdict(verdict);
+        if (verdict === 'UNKNOWN' && reason === 'UNSUPPORTED_ADDRESS') mapped = 'block';
+
+        if (shouldSendAfterVerify(mapped, mode)) {
           checked.push(addr);
         } else {
+          const heldReview = mapped === 'review';
           await emitWebhookEvent(pool, {
             tenantId,
             dispatchUid,
-            eventType: 'hard_bounce',
+            eventType: heldReview ? 'failed' : 'hard_bounce',
             email: addr,
-            reason: `Pre-send verification blocked (${res.verdict})`
+            reason: heldReview
+              ? `Pre-send verification held review for campaign (${res.verdict})`
+              : `Pre-send verification blocked (${res.verdict})`
           });
         }
       }
