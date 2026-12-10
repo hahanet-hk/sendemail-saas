@@ -25,6 +25,8 @@ const redisConnection = {
 };
 
 const CHECKEMAIL_URL = process.env.CHECKEMAIL_INTERNAL_URL || 'http://checkemail-docker-web-1:3000/api/v1/verify';
+/** Shared with checkemail; omit header when unset (rollout-safe). */
+const CHECKEMAIL_INTERNAL_TOKEN = (process.env.CHECKEMAIL_INTERNAL_TOKEN || '').trim();
 const MAILWIZZ_URL = process.env.MAILWIZZ_INTERNAL_URL || 'http://php-site-03/api';
 const CHECKEMAIL_ATTEMPTS = 3;
 const CHECKEMAIL_RETRY_MS = 500;
@@ -51,9 +53,17 @@ async function verifyEmailInternal(email) {
   let lastErr;
   for (let attempt = 1; attempt <= CHECKEMAIL_ATTEMPTS; attempt++) {
     try {
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Internal-Service': 'sendemail-worker',
+      };
+      // Send secret only when configured; checkemail grants bypass only if both match.
+      if (CHECKEMAIL_INTERNAL_TOKEN) {
+        headers['X-Internal-Token'] = CHECKEMAIL_INTERNAL_TOKEN;
+      }
       const res = await fetch(CHECKEMAIL_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Internal-Service': 'sendemail-worker' },
+        headers,
         body: JSON.stringify({ email })
       });
       if (!res.ok) throw new Error(`checkemail HTTP ${res.status}`);
