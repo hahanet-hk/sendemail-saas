@@ -19,6 +19,16 @@ export async function generateMetadata({ params, searchParams }) {
   };
 }
 
+/** Serialize JSON-LD so `</script>` / `<script` cannot break out of the script tag. */
+function safeJsonLd(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export default async function MarketingPage({ params, searchParams }) {
   const p = await params; const sp = await searchParams;
   const slug = p?.slug?.[0] || 'home'; const lang = sp?.lang || 'en';
@@ -27,7 +37,7 @@ export default async function MarketingPage({ params, searchParams }) {
   const schemas = data.page?.schema_jsonld ? [orgSchema, data.page.schema_jsonld] : [orgSchema];
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schemas) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(schemas) }} />
       <MarketingClient initialData={data} currentSlug={slug} />
     </>
   );

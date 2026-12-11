@@ -1,8 +1,17 @@
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
+import {
+  encryptDkimPrivateKey,
+  hasDkimKeyMaterial,
+} from "./domains/security/channel_crypto.js";
 
 const resolver = new dns.Resolver();
 resolver.setServers(["1.1.1.1", "8.8.8.8"]);
+
+/** Public-facing / verify columns — never include dkim_private_key. */
+const DOMAIN_SAFE_COLS =
+  "id,tenant_id,domain,purpose,channel_type,status,dkim_selector,dkim_public_key," +
+  "spf_verified,dkim_verified,dmarc_verified,verp_verified,share_token,last_checked_at,verified_at,created_at";
 
 function splitDomainParts(domain) {
   const parts = domain.split(".");
@@ -109,7 +118,10 @@ async function verifyDomainRow(pool, row) {
 
 export function registerDomainRoutes(app, pool, auth) {
   app.get("/api/v1/domains", auth, async (req, res) => {
-    const [rows] = await pool.query("SELECT * FROM sending_domains WHERE tenant_id=? ORDER BY id DESC", [req.tenant.id]);
+    const [rows] = await pool.query(
+      `SELECT ${DOMAIN_SAFE_COLS} FROM sending_domains WHERE tenant_id=? ORDER BY id DESC`,
+      [req.tenant.id]
+    );
     res.json({
       domains: rows.map((r) => ({
         id: r.id, domain: r.domain, purpose: r.purpose || "general", channel_type: r.channel_type,
@@ -122,6 +134,12 @@ export function registerDomainRoutes(app, pool, auth) {
   app.post("/api/v1/domains", auth, async (req, res) => {
     const domain = String(req.body?.domain || "").trim().toLowerCase().replace(/^https?:\/\/|\/.*$/g, "");
     if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(domain)) return res.status(400).json({ error: "INVALID_DOMAIN" });
+    if (!hasDkimKeyMaterial()) {
+      return res.status(503).json({
+        error: "DKIM_KEY_MISSING",
+        message: "Set DKIM_PRIVATE_KEY_SECRET or CHANNEL_CREDENTIALS_KEY (or SETTINGS_MASTER_KEY / DB_PASSWORD) before creating domains",
+      });
+    }
     const allowed = new Set(["transactional", "campaign", "general"]);
     const inferred = domain.startsWith("tx.") ? "transactional" : domain.startsWith("mail.") ? "campaign" : "general";
     const purpose = allowed.has(req.body?.purpose) ? req.body.purpose : inferred;
@@ -132,12 +150,16 @@ export function registerDomainRoutes(app, pool, auth) {
     });
     const sel = "se" + crypto.randomBytes(3).toString("hex");
     const tok = crypto.randomBytes(24).toString("hex");
+    const encryptedPrivate = encryptDkimPrivateKey(privateKey);
     try {
       const [ins] = await pool.query(
         "INSERT INTO sending_domains (tenant_id,domain,purpose,dkim_selector,dkim_public_key,dkim_private_key,share_token) VALUES (?,?,?,?,?,?,?)",
-        [req.tenant.id, domain, purpose, sel, publicKey, privateKey, tok]
+        [req.tenant.id, domain, purpose, sel, publicKey, encryptedPrivate, tok]
       );
-      const [[row]] = await pool.query("SELECT * FROM sending_domains WHERE id=?", [ins.insertId]);
+      const [[row]] = await pool.query(
+        `SELECT ${DOMAIN_SAFE_COLS} FROM sending_domains WHERE id=?`,
+        [ins.insertId]
+      );
       res.status(201).json({
         domain: { id: row.id, domain: row.domain, purpose: row.purpose, status: row.status, share_token: row.share_token, records: formatDnsRecords(row) }
       });
@@ -147,7 +169,10 @@ export function registerDomainRoutes(app, pool, auth) {
   });
 
   app.post("/api/v1/domains/:id/verify", auth, async (req, res) => {
-    const [[row]] = await pool.query("SELECT * FROM sending_domains WHERE id=? AND tenant_id=?", [req.params.id, req.tenant.id]);
+    const [[row]] = await pool.query(
+      `SELECT ${DOMAIN_SAFE_COLS} FROM sending_domains WHERE id=? AND tenant_id=?`,
+      [req.params.id, req.tenant.id]
+    );
     if (!row) return res.status(404).json({ error: "NOT_FOUND" });
     res.json(await verifyDomainRow(pool, row));
   });
@@ -167,7 +192,10 @@ export function registerDomainRoutes(app, pool, auth) {
   app.get("/api/v1/public/dns-share/:token", async (req, res) => {
     const tok = String(req.params.token || "").trim();
     if (!/^[a-f0-9]{32,64}$/.test(tok)) return res.status(400).json({ error: "INVALID_SHARE_TOKEN" });
-    const [[row]] = await pool.query("SELECT * FROM sending_domains WHERE share_token=? LIMIT 1", [tok]);
+    const [[row]] = await pool.query(
+      `SELECT ${DOMAIN_SAFE_COLS} FROM sending_domains WHERE share_token=? LIMIT 1`,
+      [tok]
+    );
     if (!row) return res.status(404).json({ error: "SHARE_LINK_NOT_FOUND" });
     res.json({ domain: row.domain, purpose: row.purpose || "general", status: row.status, last_checked_at: row.last_checked_at, records: formatDnsRecords(row) });
   });
@@ -175,7 +203,10 @@ export function registerDomainRoutes(app, pool, auth) {
   app.post("/api/v1/public/dns-share/:token/verify", async (req, res) => {
     const tok = String(req.params.token || "").trim();
     if (!/^[a-f0-9]{32,64}$/.test(tok)) return res.status(400).json({ error: "INVALID_SHARE_TOKEN" });
-    const [[row]] = await pool.query("SELECT * FROM sending_domains WHERE share_token=? LIMIT 1", [tok]);
+    const [[row]] = await pool.query(
+      `SELECT ${DOMAIN_SAFE_COLS} FROM sending_domains WHERE share_token=? LIMIT 1`,
+      [tok]
+    );
     if (!row) return res.status(404).json({ error: "SHARE_LINK_NOT_FOUND" });
     const out = await verifyDomainRow(pool, row);
     delete out.id;

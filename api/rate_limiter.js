@@ -9,7 +9,15 @@ local ttl = redis.call("PTTL", KEYS[1])
 return {current, ttl}
 `;
 
-export function createRateLimiter(redisConfig) {
+/**
+ * @param {object} redisConfig
+ * @param {{ failMode?: 'open'|'closed' }} [defaults]
+ *   Default failMode is `closed` (503 when Redis is down). Pass `failMode: 'open'`
+ *   per-bucket for non-sensitive paths (e.g. global) so Redis outages do not take
+ *   the whole API offline.
+ */
+export function createRateLimiter(redisConfig, defaults = {}) {
+  const defaultFailMode = defaults.failMode === "open" ? "open" : "closed";
   const redis = new Redis({
     ...redisConfig,
     maxRetriesPerRequest: 1,
@@ -17,7 +25,8 @@ export function createRateLimiter(redisConfig) {
   });
   redis.on("error", () => {});
 
-  return function rateLimit({ bucket, max, windowMs, keyGenerator }) {
+  return function rateLimit({ bucket, max, windowMs, keyGenerator, failMode }) {
+    const mode = failMode === "open" || failMode === "closed" ? failMode : defaultFailMode;
     return async (req, res, next) => {
       try {
         const id = keyGenerator ? keyGenerator(req) : (req.tenant?.id ? `t:${req.tenant.id}` : `ip:${req.ip || "unknown"}`);
@@ -41,8 +50,8 @@ export function createRateLimiter(redisConfig) {
         }
         next();
       } catch {
-        // Fail-open if Redis is temporarily unreachable
-        next();
+        if (mode === "open") return next();
+        return res.status(503).json({ error: "RATE_LIMITER_UNAVAILABLE" });
       }
     };
   };

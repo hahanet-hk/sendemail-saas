@@ -1,74 +1,22 @@
 import crypto from "node:crypto";
+import {
+  evaluateCircuitBreaker,
+  getCircuitHealth,
+  ingestBounceEvent
+} from "./domains/reputation/index.js";
 
-const RSPAMD_URL = process.env.RSPAMD_URL || "http://sendemail-rspamd:11334";
+const INTERNAL_BOUNCE_SERVICE = "sendemail-bounce-parser";
 
-function classifyBounce(smtpCode, explicitType) {
-  if (explicitType === "complaint") return "complaint";
-  if (explicitType === "hard" || explicitType === "soft") return explicitType;
-  const code = String(smtpCode || "").trim();
-  if (/^5\./.test(code) || /^5\d\d/.test(code)) return "hard";
-  return "soft";
+/** Constant-time compare for bounce ingest secret. Exported for unit tests. */
+export function bounceIngestSecretsMatch(provided, expected) {
+  if (!expected || provided == null || provided === "") return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
-async function notifyOpsChannels(alert) {
-  const sent = [];
-  const text = `[SendEmail.ai Ops Alert] ${alert.severity.toUpperCase()} - ${alert.summary} (Tenant #${alert.tenant_id})`;
-  if (process.env.OPS_SLACK_WEBHOOK_URL) {
-    await fetch(process.env.OPS_SLACK_WEBHOOK_URL, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text })
-    }).then(() => sent.push("slack")).catch(() => {});
-  }
-  if (process.env.OPS_TELEGRAM_BOT_TOKEN && process.env.OPS_TELEGRAM_CHAT_ID) {
-    await fetch(`https://api.telegram.org/bot${process.env.OPS_TELEGRAM_BOT_TOKEN}/sendMessage`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: process.env.OPS_TELEGRAM_CHAT_ID, text })
-    }).then(() => sent.push("telegram")).catch(() => {});
-  }
-  return sent.length ? sent.join(",") : "dashboard_only";
-}
-
-export async function evaluateCircuitBreaker(pool, tenantId) {
-  const [[sentRow]] = await pool.query(
-    "SELECT COUNT(*) AS cnt FROM email_dispatches WHERE tenant_id=? AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)",
-    [tenantId]
-  );
-  const [[bRow]] = await pool.query(
-    "SELECT SUM(bounce_type='hard') AS hard_cnt, SUM(bounce_type='soft') AS soft_cnt, SUM(bounce_type='complaint') AS comp_cnt FROM bounce_events WHERE tenant_id=? AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)",
-    [tenantId]
-  );
-  const hardCnt = Number(bRow?.hard_cnt || 0);
-  const softCnt = Number(bRow?.soft_cnt || 0);
-  const compCnt = Number(bRow?.comp_cnt || 0);
-  const denom = Math.max(Number(sentRow?.cnt || 0), hardCnt + softCnt + compCnt, 1);
-  const hardRate = Number(((hardCnt / denom) * 100).toFixed(2));
-  const compRate = Number(((compCnt / denom) * 100).toFixed(3));
-  const triggered = (denom >= 5 && hardRate > 5) || (compCnt >= 1 && compRate > 0.1);
-
-  if (triggered) {
-    const reason = compRate > 0.1
-      ? `垃圾信投訴率達 ${compRate}%（超過 0.1% 熔斷閾值）`
-      : `硬退信率達 ${hardRate}%（超過 5.0% 熔斷閾值）`;
-    await pool.query(
-      "UPDATE tenants SET sending_frozen_at = COALESCE(sending_frozen_at, NOW()), freeze_reason = ? WHERE id = ?",
-      [reason, tenantId]
-    );
-    const [[existing]] = await pool.query(
-      "SELECT id FROM ops_alerts WHERE tenant_id=? AND alert_type='circuit_breaker' AND resolution='pending' LIMIT 1",
-      [tenantId]
-    );
-    if (!existing) {
-      const alertUid = "alt_" + crypto.randomBytes(10).toString("hex");
-      const metrics = { window: "24h", total_evaluated: denom, hard_bounces: hardCnt, complaints: compCnt, hard_rate_pct: hardRate, complaint_rate_pct: compRate };
-      const channels = await notifyOpsChannels({ tenant_id: tenantId, severity: "critical", summary: reason });
-      await pool.query(
-        "INSERT INTO ops_alerts (alert_uid, tenant_id, alert_type, severity, summary, metrics, notified_channels) VALUES (?,?,?,?,?,?,?)",
-        [alertUid, tenantId, "circuit_breaker", "critical", reason, JSON.stringify(metrics), channels]
-      );
-    }
-  }
-  return { window: "24h", total_evaluated: denom, hard_bounces: hardCnt, soft_bounces: softCnt, complaints: compCnt, hard_rate_pct: hardRate, complaint_rate_pct: compRate, circuit_breaker_triggered: triggered };
-}
+export { evaluateCircuitBreaker, getCircuitHealth };
 
 export function registerBounceGuard(app, pool) {
   app.use("/api/v1/send", async (req, res, next) => {
@@ -136,8 +84,20 @@ export function registerBounceRoutes(app, pool, auth) {
   });
 
   // 雙源退信與投訴接收端點（支援 VERP DSN、Gmail API 與 ISP FBL）
+  // Internal bypass requires BOUNCE_INGEST_SECRET + service name; without secret, only tenant auth.
   app.post("/api/v1/bounces/ingest", async (req, res, next) => {
-    if (req.headers["x-internal-service"] === "sendemail-bounce-parser") return next();
+    const expected = process.env.BOUNCE_INGEST_SECRET;
+    const claimsInternal = req.headers["x-internal-service"] === INTERNAL_BOUNCE_SERVICE;
+    if (claimsInternal) {
+      if (!expected) {
+        // Fail closed: no secret configured → refuse forged internal bypass (do not next()).
+        return res.status(503).json({ error: "BOUNCE_INGEST_SECRET_NOT_CONFIGURED" });
+      }
+      if (bounceIngestSecretsMatch(req.headers["x-bounce-ingest-secret"], expected)) {
+        return next();
+      }
+      return res.status(401).json({ error: "INVALID_BOUNCE_INGEST_SECRET" });
+    }
     return auth(req, res, next);
   }, async (req, res) => {
     const { recipient_email, source, bounce_type, smtp_code, diagnostic_message, dispatch_uid, verp_address, raw_message } = req.body || {};
@@ -157,68 +117,28 @@ export function registerBounceRoutes(app, pool, auth) {
       return res.status(400).json({ error: "INVALID_BOUNCE_PAYLOAD", message: "需要有效的 recipient_email 與租戶上下文或 VERP dispatch_uid。" });
     }
 
-    const src = ["verp_dsn", "gmail_api", "isp_fbl"].includes(source) ? source : "verp_dsn";
-    const bType = classifyBounce(smtp_code, bounce_type);
-    const eventUid = "bnc_" + crypto.randomBytes(10).toString("hex");
-    let suppressed = 0;
-    let retryCount = 0;
-    let nextRetryAt = null;
-
-    if (bType === "hard" || bType === "complaint") {
-      suppressed = 1;
-      const reason = bType === "complaint" ? "complaint" : "hard_bounce";
-      await pool.query(
-        "INSERT IGNORE INTO suppressions (tenant_id, email, reason, diagnostic_code, source_message_id) VALUES (?,?,?,?,?)",
-        [tenantId, email, reason, String(diagnostic_message || smtp_code || bType).slice(0, 500), resolvedDispatch]
-      );
-      const penalty = bType === "complaint" ? 15 : 3;
-      await pool.query("UPDATE tenants SET reputation_score = GREATEST(0, reputation_score - ?) WHERE id=?", [penalty, tenantId]);
-
-      if (bType === "complaint" && raw_message) {
-        fetch(`${RSPAMD_URL}/learnspam`, { method: "POST", body: String(raw_message) }).catch(() => {});
-      }
-    } else {
-      // 軟退信：72 小時指數退避重試（第 1 次 +4h、第 2 次 +24h、第 3 次 +44h，累計 3 次轉抑制）
-      const [[prev]] = await pool.query(
-        "SELECT COUNT(*) AS cnt FROM bounce_events WHERE tenant_id=? AND recipient_email=? AND bounce_type='soft' AND created_at >= DATE_SUB(NOW(), INTERVAL 72 HOUR)",
-        [tenantId, email]
-      );
-      retryCount = Number(prev?.cnt || 0) + 1;
-      if (retryCount >= 3) {
-        suppressed = 1;
-        await pool.query(
-          "INSERT IGNORE INTO suppressions (tenant_id, email, reason, diagnostic_code, source_message_id) VALUES (?,?,?,?,?)",
-          [tenantId, email, "hard_bounce", `Soft bounce exhausted 3 retries within 72h: ${smtp_code || ""}`, resolvedDispatch]
-        );
-        await pool.query("UPDATE tenants SET reputation_score = GREATEST(0, reputation_score - 2) WHERE id=?", [tenantId]);
-      } else {
-        const delayHours = retryCount === 1 ? 4 : 24;
-        nextRetryAt = new Date(Date.now() + delayHours * 3600 * 1000);
-      }
+    try {
+      const result = await ingestBounceEvent(pool, {
+        tenantId,
+        email,
+        source,
+        bounceType: bounce_type,
+        smtpCode: smtp_code,
+        diagnosticMessage: diagnostic_message,
+        dispatchUid: resolvedDispatch,
+        rawMessage: raw_message
+      });
+      res.status(201).json(result);
+    } catch (e) {
+      res.status(500).json({ error: "BOUNCE_INGEST_FAILED", message: e.message });
     }
-
-    await pool.query(
-      "INSERT INTO bounce_events (event_uid, tenant_id, dispatch_uid, recipient_email, source, bounce_type, smtp_code, diagnostic_message, retry_count, next_retry_at, suppressed) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-      [eventUid, tenantId, resolvedDispatch, email, src, bType, smtp_code || null, diagnostic_message || null, retryCount, nextRetryAt, suppressed]
-    );
-
-    const health = await evaluateCircuitBreaker(pool, tenantId);
-    res.status(201).json({
-      event_uid: eventUid,
-      bounce_type: bType,
-      source: src,
-      suppressed: Boolean(suppressed),
-      retry_count: retryCount,
-      next_retry_at: nextRetryAt,
-      health
-    });
   });
 
-  // 查詢租戶退信歸因明細與滑動視窗風控狀態
+  // 查詢租戶退信歸因明細與滑動視窗風控狀態（純讀；不觸發熔斷凍結）
   app.get("/api/v1/bounces", auth, async (req, res) => {
     const tid = req.tenant.id;
     const [[tenant]] = await pool.query("SELECT reputation_score, hourly_limit, sending_frozen_at, freeze_reason FROM tenants WHERE id=?", [tid]);
-    const health = await evaluateCircuitBreaker(pool, tid);
+    const health = await getCircuitHealth(pool, tid);
     const [events] = await pool.query(
       "SELECT event_uid, dispatch_uid, recipient_email, source, bounce_type, smtp_code, diagnostic_message, retry_count, next_retry_at, suppressed, created_at FROM bounce_events WHERE tenant_id=? ORDER BY id DESC LIMIT 50",
       [tid]

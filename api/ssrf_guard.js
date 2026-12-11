@@ -15,19 +15,47 @@ function isPrivateIpv4(ip) {
   return false;
 }
 
-function isPrivateIp(ip) {
-  const clean = ip.replace(/^\[\vert{}\]$/g, "").toLowerCase();
+/**
+ * Deny special-use / non-global IPs for SSRF.
+ * IPv6 coverage (not a full RFC6890 dump — expand as needed):
+ * - loopback ::1, unspecified ::
+ * - IPv4-mapped ::ffff:0:0/96 (delegates to isPrivateIpv4)
+ * - unique-local fc00::/7 (prefix fc or fd)
+ * - link-local fe80::/10 (fe8–feb)
+ * - multicast ff00::/8
+ * - documentation 2001:db8::/32
+ */
+export function isPrivateIp(ip) {
+  const clean = String(ip || "").replace(/^\[|\]$/g, "").toLowerCase();
   if (clean.startsWith("::ffff:")) return isPrivateIpv4(clean.slice(7));
   if (net.isIPv4(clean)) return isPrivateIpv4(clean);
   if (net.isIPv6(clean)) {
     if (clean === "::1" || clean === "::") return true;
     if (clean.startsWith("fc") || clean.startsWith("fd")) return true; // Unique local fc00::/7
-    if (clean.startsWith("fe8") || clean.startsWith("fe9") || clean.startsWith("fea") || clean.startsWith("feb")) return true; // Link-local fe80::/10
+    if (clean.startsWith("fe8") || clean.startsWith("fe9") || clean.startsWith("fea") || clean.startsWith("feb")) {
+      return true; // Link-local fe80::/10
+    }
+    if (clean.startsWith("ff")) return true; // Multicast ff00::/8
+    if (clean.startsWith("2001:db8:")) return true; // Documentation 2001:db8::/32
     return false;
   }
   return true;
 }
 
+function isHttpAllowed() {
+  return String(process.env.SSRF_ALLOW_HTTP || "").trim() === "1";
+}
+
+function isAllowedScheme(protocol) {
+  if (protocol === "https:") return true;
+  if (protocol === "http:" && isHttpAllowed()) return true;
+  return false;
+}
+
+/**
+ * Validate a webhook URL and resolve DNS, denying private / special-use addresses.
+ * On success returns `{ ok, url, resolvedAddresses }` for callers to pin connections.
+ */
 export async function validateSafeWebhookUrl(rawUrl) {
   let parsed;
   try {
@@ -36,23 +64,26 @@ export async function validateSafeWebhookUrl(rawUrl) {
     return { ok: false, error: "INVALID_WEBHOOK_URL" };
   }
 
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+  // Default https-only; set SSRF_ALLOW_HTTP=1 for tests / trusted internal networks.
+  if (!isAllowedScheme(parsed.protocol)) {
     return { ok: false, error: "UNSUPPORTED_URL_SCHEME" };
   }
   if (parsed.username || parsed.password) {
     return { ok: false, error: "CREDENTIALS_IN_URL_FORBIDDEN" };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  // Some Node/URL stacks keep brackets on IPv6 hostnames (e.g. "[::1]"); strip before IP checks.
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
     return { ok: false, error: "SSRF_BLOCKED_INTERNAL_HOST" };
   }
 
   if (net.isIP(host)) {
     if (isPrivateIp(host)) return { ok: false, error: "SSRF_BLOCKED_PRIVATE_IP" };
-    return { ok: true, url: parsed.toString() };
+    return { ok: true, url: parsed.toString(), resolvedAddresses: [host] };
   }
 
+  let resolvedAddresses;
   try {
     const records = await dns.lookup(host, { all: true, verbatim: true });
     if (!records.length) return { ok: false, error: "WEBHOOK_HOST_UNRESOLVABLE" };
@@ -61,9 +92,20 @@ export async function validateSafeWebhookUrl(rawUrl) {
         return { ok: false, error: "SSRF_BLOCKED_PRIVATE_NETWORK" };
       }
     }
+    resolvedAddresses = records.map((rec) => rec.address);
   } catch {
     return { ok: false, error: "WEBHOOK_HOST_DNS_FAILED" };
   }
 
-  return { ok: true, url: parsed.toString() };
+  return { ok: true, url: parsed.toString(), resolvedAddresses };
+}
+
+/**
+ * DNS-pin helper for outbound webhook fetches.
+ * Returns `{ ok, url, resolvedAddresses }` (or `{ ok:false, error }`) so the caller can
+ * bind/connect to a resolved address. Full socket-level Agent pinning is left to the
+ * caller to avoid heavy custom-transport deps in this module.
+ */
+export async function pinnedFetch(rawUrl) {
+  return validateSafeWebhookUrl(rawUrl);
 }

@@ -62,7 +62,7 @@ test("createRateLimiter", { timeout: 15000 }, async (t) => {
     return { res, next, calls };
   }
 
-  function install() {
+  function install(options = {}) {
     const limit = createRateLimiter({ host: "redis.invalid", port: 1 });
     assert.deepEqual(state.constructed.at(-1), {
       host: "redis.invalid",
@@ -70,7 +70,7 @@ test("createRateLimiter", { timeout: 15000 }, async (t) => {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false
     });
-    return limit({ bucket: "webhook", max: 5, windowMs: 60000 });
+    return limit({ bucket: "webhook", max: 5, windowMs: 60000, ...options });
   }
 
   await t.test("calls next when the request is within the limit", { timeout: TIMEOUT }, async () => {
@@ -106,7 +106,7 @@ test("createRateLimiter", { timeout: 15000 }, async (t) => {
     assert.equal(ctx.res.headers["Retry-After"], "3");
   });
 
-  await t.test("calls next when Redis throws", { timeout: TIMEOUT }, async () => {
+  await t.test("failMode closed (default) returns 503 when Redis throws", { timeout: TIMEOUT }, async () => {
     reset();
     state.evalImpl = async () => {
       throw new Error("ECONNREFUSED");
@@ -115,8 +115,35 @@ test("createRateLimiter", { timeout: 15000 }, async (t) => {
     const ctx = createResponse();
     await middleware({ ip: "203.0.113.8" }, ctx.res, ctx.next);
     assert.equal(state.evals.length, 1);
+    assert.equal(ctx.calls.next, 0);
+    assert.equal(ctx.res.statusCode, 503);
+    assert.deepEqual(ctx.res.body, { error: "RATE_LIMITER_UNAVAILABLE" });
+  });
+
+  await t.test("failMode open calls next when Redis throws", { timeout: TIMEOUT }, async () => {
+    reset();
+    state.evalImpl = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    const middleware = install({ failMode: "open" });
+    const ctx = createResponse();
+    await middleware({ ip: "203.0.113.8" }, ctx.res, ctx.next);
+    assert.equal(state.evals.length, 1);
     assert.equal(ctx.calls.next, 1);
     assert.equal(ctx.res.statusCode, null);
     assert.equal(ctx.res.body, null);
+  });
+
+  await t.test("explicit failMode closed returns 503 when Redis throws", { timeout: TIMEOUT }, async () => {
+    reset();
+    state.evalImpl = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    const middleware = install({ failMode: "closed" });
+    const ctx = createResponse();
+    await middleware({ ip: "203.0.113.8" }, ctx.res, ctx.next);
+    assert.equal(ctx.calls.next, 0);
+    assert.equal(ctx.res.statusCode, 503);
+    assert.deepEqual(ctx.res.body, { error: "RATE_LIMITER_UNAVAILABLE" });
   });
 });

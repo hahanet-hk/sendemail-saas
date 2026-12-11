@@ -26,6 +26,10 @@ jobs:
         working-directory: api
         run: npm ci
 
+      - name: Install worker dependencies
+        working-directory: worker
+        run: npm ci
+
       - name: Run api tests
         working-directory: api
         run: npm test
@@ -54,6 +58,7 @@ jobs:
           export GIT_SSH_COMMAND='ssh -i /root/.ssh/sendemail-ai-pull -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
           cd /home/docker-apps/sendemail-saas
           git -c safe.directory=/home/docker-apps/sendemail-saas pull --ff-only origin main
-          docker compose up -d --build sendemail-web sendemail-api sendemail-worker
+          # Rebuild app services + bounce receiver (Phase 0 secret). Never use: docker compose down -v
+          docker compose up -d --build sendemail-web sendemail-api sendemail-worker smtp-bounce-receiver
           echo DEPLOYED
           REMOTE

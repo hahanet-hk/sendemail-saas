@@ -1,6 +1,7 @@
 /**
  * Build email-dispatch job data for a single-contact automation send_email step.
  * Shape must match api/routes_send.js → worker/worker.js (recipients, skipVerification, …).
+ * mwApiKey is intentionally omitted — worker resolves mw_api_key from tenants by tenantId.
  */
 export function buildAutomationDispatchPayload({
   dispatchUid,
@@ -15,7 +16,6 @@ export function buildAutomationDispatchPayload({
   return {
     dispatchUid,
     tenantId: tenant.id,
-    mwApiKey: tenant.mw_api_key || null,
     channelId: cfg.channel_id || null,
     mode: 'transactional',
     subject,

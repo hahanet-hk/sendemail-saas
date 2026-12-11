@@ -115,6 +115,12 @@ export default function PlaygroundTab({ onRefresh }) {
   }
 
   function handleSandboxToggle(checked) {
+    if (!checked) {
+      const ok = window.confirm(
+        'Disable Sandbox Mode?\n\nLive sends will be delivered externally and deduct monthly quota / credits. Continue only if you intend a real send.'
+      );
+      if (!ok) return;
+    }
     setSandbox(checked);
     try {
       const obj = JSON.parse(bodyText);
@@ -125,7 +131,29 @@ export default function PlaygroundTab({ onRefresh }) {
     } catch {}
   }
 
+  function needsDangerConfirm() {
+    if (preset === 'verify_batch' || path.includes('/verify/batch')) {
+      return 'Bulk verify will consume verify credits. Continue?';
+    }
+    if (preset === 'spam_learn' || path.includes('/spam-learn')) {
+      return 'spam-learn updates the shared Bayes / Rspamd model. Continue?';
+    }
+    if (preset === 'send_template' || preset === 'send_raw' || path.includes('/send')) {
+      let live = !sandbox;
+      try {
+        const obj = JSON.parse(bodyText || '{}');
+        if (Object.prototype.hasOwnProperty.call(obj, 'sandbox')) live = obj.sandbox !== true;
+      } catch {}
+      if (live) {
+        return 'Sandbox is OFF. This will send a real email and deduct quota. Continue?';
+      }
+    }
+    return null;
+  }
+
   async function sendRequest() {
+    const danger = needsDangerConfirm();
+    if (danger && !window.confirm(danger)) return;
     setLoading(true);
     const t0 = performance.now();
     try {

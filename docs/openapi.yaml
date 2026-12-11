@@ -2,10 +2,23 @@ openapi: 3.0.3
 info:
   title: SendEmail.ai API
   version: 1.0.0
-  description: Transactional & Campaign Email Dispatch, Bulk Verification, Template Rendering, and Webhook SaaS API.
+  description: |
+    Transactional & Campaign Email Dispatch, Bulk Verification, Template Rendering, and Webhook SaaS API.
+
+    **Base path:** `servers[].url` already includes `/api/v1`. Path keys below are relative to that
+    base (do **not** repeat `/api/v1` in path keys). Tracking click redirects live on the site root
+    (`/t/c/{uid}`) and override `servers` accordingly.
+
+    **Phase 0–4 security notes (selected):**
+    - SSO exchange requires Hub shared secret (`x-sso-hub-secret`).
+    - Billing `confirm` is sandbox-only (`provider=sandbox_sim`); live orders need Airwallex webhook.
+    - Bounce ingest internal bypass requires `BOUNCE_INGEST_SECRET` (`x-bounce-ingest-secret`).
+    - `billing/reset-logs` is SuperAdmin-only (`SUPERADMIN_EMAILS`).
+    - Click tracking redirects require HMAC `s` (signed at send time).
+    - Webhook list returns `signing_secret_prefix` only; full secret once on create.
 servers:
   - url: https://www.sendemail.ai/api/v1
-    description: Production API
+    description: Production API (via reverse proxy)
   - url: http://127.0.0.1:8096/api/v1
     description: Local Internal API
 security:
@@ -15,7 +28,25 @@ components:
     BearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: API Key (se_live_... or se_test_...)
+      bearerFormat: API Key (se_live_... or se_test_...) or session via Cookie se_session
+      description: Tenant API key (`Authorization: Bearer …`) or console session cookie.
+    SsoHubSecret:
+      type: apiKey
+      in: header
+      name: x-sso-hub-secret
+      description: Shared secret from SSO_HUB_SHARED_SECRET; required for POST /auth/sso/exchange (trusted Hub only).
+    BounceIngestSecret:
+      type: apiKey
+      in: header
+      name: x-bounce-ingest-secret
+      description: |
+        Shared secret from BOUNCE_INGEST_SECRET. Required together with
+        `x-internal-service: sendemail-bounce-parser` for internal bounce ingest bypass.
+    AirwallexWebhookSecret:
+      type: apiKey
+      in: header
+      name: x-signature
+      description: Airwallex webhook signature verified against AIRWALLEX_WEBHOOK_SECRET (fail-closed when unset).
 paths:
   /me:
     get:
@@ -52,6 +83,12 @@ paths:
   /dispatches/{dispatchUid}:
     get:
       summary: Get dispatch delivery status
+      parameters:
+        - name: dispatchUid
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Dispatch record
@@ -80,6 +117,12 @@ paths:
   /templates/{uid}:
     put:
       summary: Update an existing template
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -93,6 +136,12 @@ paths:
           description: Template updated
     delete:
       summary: Delete a template
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Template deleted
@@ -122,12 +171,24 @@ paths:
   /verify/batches/{batchUid}:
     get:
       summary: Inspect batch progress and per-email risk scores
+      parameters:
+        - name: batchUid
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Batch summary and results
   /verify/batches/{batchUid}/sync-suppressions:
     post:
       summary: Idempotently sync blocked emails from a batch into global suppressions
+      parameters:
+        - name: batchUid
+          in: path
+          required: true
+          schema:
+            type: string
       requestBody:
         required: false
         content:
@@ -140,6 +201,12 @@ paths:
   /verify/batches/{batchUid}/export.csv:
     get:
       summary: Download UTF-8 CSV verification report
+      parameters:
+        - name: batchUid
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: CSV file stream
@@ -164,11 +231,15 @@ paths:
   /webhooks:
     get:
       summary: List registered webhook endpoints
+      description: |
+        Returns endpoints with `signing_secret_prefix` only (masked). Full `signing_secret`
+        is returned once on create (Phase 3).
       responses:
         '200':
-          description: Array of webhook endpoints
+          description: Array of webhook endpoints (secret prefix, not full secret)
     post:
       summary: Register a new SSRF-validated webhook endpoint
+      description: Response includes one-time full `signing_secret` (whsec_…). Subsequent GETs expose prefix only.
       requestBody:
         required: true
         content:
@@ -181,13 +252,18 @@ paths:
                 - quota.warning
       responses:
         '201':
-          description: Webhook endpoint registered
+          description: Webhook endpoint registered (includes one-time signing_secret)
   /billing/reset-logs:
     get:
       summary: List monthly billing cycle quota reset audit logs
+      description: |
+        **SuperAdmin only** (`SUPERADMIN_EMAILS`). Non-superadmin tenants receive 403 SUPERADMIN_REQUIRED
+        (Phase 0).
       responses:
         '200':
           description: Array of monthly quota reset audit records
+        '403':
+          description: SUPERADMIN_REQUIRED
   /openapi.yaml:
     get:
       summary: Retrieve live OpenAPI 3.0.3 specification in YAML format
@@ -199,124 +275,245 @@ paths:
             application/yaml:
               schema:
                 type: string
-  /api/v1/tools/spam-check:
+
+  /tools/spam-check:
     post:
       summary: Run Rspamd spam score & symbol inspection on email content
-      security: [{ bearerAuth: [] }]
-      responses: { '200': { description: Rspamd score, action, verdict and triggered symbols } }
-  /api/v1/tools/spam-learn:
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Rspamd score, action, verdict and triggered symbols
+  /tools/spam-learn:
     post:
       summary: Train Rspamd Bayes classifier with spam or ham sample
-      security: [{ bearerAuth: [] }]
-      responses: { '200': { description: Bayes model updated } }
-  /api/v1/tools/preflight:
+      description: **SuperAdmin only** — shared Rspamd model must not be polluted by tenants (Phase 3).
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Bayes model updated
+        '403':
+          description: SUPERADMIN_REQUIRED
+  /tools/preflight:
     post:
       summary: Run full pre-send readiness check (DNS SPF/DKIM/DMARC, Rspamd score, unsubscribe compliance)
-      security: [{ bearerAuth: [] }]
-      responses: { '200': { description: Readiness score (0-100) and actionable issues } }
-  /api/v1/sandbox/{uid}/rescan:
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Readiness score (0-100) and actionable issues
+  /sandbox/{uid}/rescan:
     post:
       summary: Re-evaluate a captured sandbox email using Rspamd
-      security: [{ bearerAuth: [] }]
-      responses: { '200': { description: Updated Rspamd score and report } }
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated Rspamd score and report
 
-  /api/v1/bounces:
+  /bounces:
     get:
       summary: 查詢雙源退信歸因紀錄與滑動視窗熔斷健康度
       tags: [Deliverability & Risk]
       responses:
-        "200":
+        '200':
           description: 返回租戶信譽分、24 小時硬退信率與投訴率、退信明細與告警列表
-  /api/v1/bounces/ingest:
+  /bounces/ingest:
     post:
       summary: 雙源退信與 ISP FBL 投訴接收解析引擎（VERP DSN / Gmail API / ISP FBL）
+      description: |
+        **Auth (Phase 0):** either tenant BearerAuth, or internal bypass with
+        `x-internal-service: sendemail-bounce-parser` **and** valid `x-bounce-ingest-secret`
+        (BOUNCE_INGEST_SECRET). Missing secret → fail-closed 503 for internal claims.
       tags: [Deliverability & Risk]
+      security:
+        - BearerAuth: []
+        - BounceIngestSecret: []
       responses:
-        "201":
+        '201':
           description: 完成退信歸因、72 小時退避排程或抑制寫入與滑動視窗熔斷評估
-  /api/v1/ops/alerts/{alertUid}/resolve:
+        '401':
+          description: INVALID_BOUNCE_INGEST_SECRET
+        '503':
+          description: BOUNCE_INGEST_SECRET_NOT_CONFIGURED
+  /ops/alerts/{alertUid}/resolve:
     post:
       summary: 戰情室告警審核（一鍵放行解除凍結或永久封禁）
       tags: [Deliverability & Risk]
+      parameters:
+        - name: alertUid
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
-        "200":
+        '200':
           description: 完成告警審核並更新租戶發信狀態
 
-  /api/v1/automations:
+  /automations:
     get:
       summary: 查詢自動化 DAG 工作流、執行實例與原生 A/B 實驗
       tags: [Automations & Experiments]
       responses:
-        "200":
+        '200':
           description: 返回工作流、執行紀錄、實驗列表與標準化範本
-  /api/v1/automations/from-template:
+  /automations/from-template:
     post:
       summary: 從標準化可調參數範本部署 DAG 自動化工作流
       tags: [Automations & Experiments]
       responses:
-        "201":
+        '201':
           description: 建立並啟用 DAG 工作流
-  /api/v1/events/track:
+  /events/track:
     post:
       summary: 觸發自動化流程與目標達成自動取消（Goal Cancellation / Time-Travel）
       tags: [Automations & Experiments]
       responses:
-        "200":
+        '200':
           description: 完成事件觸發與目標達成取消處理
-  /api/v1/experiments:
+  /experiments:
     post:
       summary: 建立原生 A/B 測試實驗（自動流量切分與觀察窗口）
       tags: [Automations & Experiments]
       responses:
-        "201":
+        '201':
           description: 建立 A/B 實驗
-  /api/v1/experiments/{expUid}/evaluate:
+  /experiments/{expUid}/evaluate:
     post:
       summary: 評估 A/B 實驗並自動選出勝出變體推播剩餘流量
       tags: [Automations & Experiments]
+      parameters:
+        - name: expUid
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
-        "200":
+        '200':
           description: 返回勝出變體與推播結果
 
-  /api/v1/auth/sso/providers:
+  /auth/sso/providers:
     get:
       summary: 查詢可用 SSO 單點登入提供商（global_auth 跨庫身分中樞）
+      security: []
       tags: [SSO & Commercial Billing]
       responses:
-        "200":
+        '200':
           description: 返回 SSO 提供商清單與端點
-  /api/v1/auth/sso/exchange:
+  /auth/sso/exchange:
     post:
       summary: 交換 SSO 憑證並自動建立租戶與發放 Session Cookie
+      description: |
+        **Phase 0:** Clients must not self-assert email. Only a trusted Hub may call this with
+        header `x-sso-hub-secret` matching `SSO_HUB_SHARED_SECRET`. Unconfigured hub → 503.
       tags: [SSO & Commercial Billing]
+      security:
+        - SsoHubSecret: []
       responses:
-        "200":
+        '200':
           description: 完成單點登入並設定 se_session Cookie
-  /api/v1/billing/plans:
+        '401':
+          description: INVALID_SSO_HUB_SECRET
+        '503':
+          description: SSO_HUB_NOT_CONFIGURED
+  /billing/plans:
     get:
       summary: 查詢多幣別訂閱方案（USD/HKD/TWD）、點數加購包與帳本流水
       tags: [SSO & Commercial Billing]
       responses:
-        "200":
+        '200':
           description: 返回當前訂閱狀態、方案列表與點數帳本
-  /api/v1/billing/checkout:
+  /billing/checkout:
     post:
       summary: 建立 Airwallex 多幣別訂閱或清洗點數加購結帳訂單
       tags: [SSO & Commercial Billing]
       responses:
-        "201":
+        '201':
           description: 返回結帳訂單與 PaymentIntent 識別碼
-  /api/v1/billing/webhooks/airwallex:
+  /billing/orders/{orderUid}/confirm:
+    post:
+      summary: Confirm a sandbox_sim order and fulfill credits
+      description: |
+        **Phase 0:** Sandbox-only. If `provider !== sandbox_sim`, returns 403
+        `CONFIRM_REQUIRES_PROVIDER_WEBHOOK` — live fulfillment must go through Airwallex webhook.
+      tags: [SSO & Commercial Billing]
+      parameters:
+        - name: orderUid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Order fulfilled (sandbox) or already paid (idempotent)
+        '403':
+          description: CONFIRM_REQUIRES_PROVIDER_WEBHOOK
+  /billing/webhooks/airwallex:
     post:
       summary: Airwallex 付款 Webhook 驗簽與冪等入帳處理
+      description: |
+        Verifies webhook signature against AIRWALLEX_WEBHOOK_SECRET (fail-closed when unset).
+        Uses timing-safe compare (Phase 0 / Phase 1).
       tags: [SSO & Commercial Billing]
+      security:
+        - AirwallexWebhookSecret: []
       responses:
-        "200":
+        '200':
           description: 完成訂閱升級或點數入帳
-  /api/v1/superadmin/overview:
+  /superadmin/overview:
     get:
       summary: 超級管理員全域戰情室（跨租戶 KPI、營收與風控狀態）
+      description: SuperAdmin = SUPERADMIN_EMAILS allow-list only (no first-user bootstrap; Phase 0).
       tags: [SuperAdmin Command Center]
       responses:
-        "200":
+        '200':
           description: 返回全站營運指標與租戶清單
+        '403':
+          description: SUPERADMIN_REQUIRED
+
+  /t/c/{uid}:
+    servers:
+      - url: https://www.sendemail.ai
+        description: Production site root (tracking is not under /api/v1)
+      - url: http://127.0.0.1:8096
+        description: Local API host root
+    get:
+      summary: Signed click-tracking redirect
+      description: |
+        **Phase 0:** Query `u` (destination URL) must carry HMAC `s` =
+        HMAC-SHA256(TRACKING_LINK_SECRET or WEBHOOK_SIGNING_SECRET, `${uid}|${u}`).
+        Unsigned / invalid signatures are rejected (no open redirect).
+      security: []
+      tags: [Tracking]
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: string
+          description: tracking_uid embedded at send time
+        - name: u
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+          description: Destination URL (must match signature)
+        - name: s
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Hex HMAC signature
+      responses:
+        '302':
+          description: Redirect to verified destination
+        '400':
+          description: Missing or invalid signature / URL

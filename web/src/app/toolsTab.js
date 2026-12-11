@@ -40,6 +40,7 @@ export default function ToolsTab({ onRefresh }) {
     } finally { setSpamBusy(false); }
   }
   async function runSpamLearn(type) {
+    if (!window.confirm(`Learn this message as ${type.toUpperCase()}? This updates the shared Bayes / Rspamd model.`)) return;
     setSpamBusy(true);
     try {
       const r = await fetch("/api/v1/tools/spam-learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, to_email: to, subject: sub, html }) });

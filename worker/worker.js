@@ -6,6 +6,7 @@ import { dispatchViaChannel } from './channel_dispatcher.js';
 import { emitWebhookEvent, isHardBounceError } from './webhook_emitter.js';
 import { startQuotaScheduler } from './quota_scheduler.js';
 import { startDnsPoller } from './dns_poller.js';
+import { refundMonthlyQuota } from './lib/quota.js';
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST || 'global-mariadb',
@@ -117,8 +118,49 @@ const verifyWorker = new Worker('email-verify', async (job) => {
 }, { connection: redisConnection, concurrency: 8 });
 
 const dispatchWorker = new Worker('email-dispatch', async (job) => {
-  const { dispatchUid, tenantId, channelId, mwApiKey, mode, subject, html, text, fromName, fromEmail, recipients, skipVerification } = job.data;
+  const {
+    dispatchUid,
+    tenantId,
+    channelId,
+    mwApiKey: jobMwApiKey,
+    mode,
+    subject,
+    html,
+    text,
+    fromName,
+    fromEmail,
+    recipients,
+    skipVerification
+  } = job.data;
   const recList = Array.isArray(recipients) ? recipients : [];
+
+  // Prefer DB key; legacy jobs may still carry mwApiKey in payload as fallback only.
+  let mwApiKey = null;
+  if (tenantId) {
+    const [[tenantRow]] = await pool.query('SELECT mw_api_key FROM tenants WHERE id=? LIMIT 1', [tenantId]);
+    mwApiKey = tenantRow?.mw_api_key || null;
+  }
+  if (!mwApiKey && jobMwApiKey) mwApiKey = jobMwApiKey;
+
+  /**
+   * Refund policy:
+   * - Whole-dispatch failure (catch / ALL_RECIPIENTS_BLOCKED / MISSING key) → refund full
+   *   email_dispatches.recipient_count (the amount reserved at enqueue time).
+   * - Partial verify filtering where at least one recipient is sent → do NOT refund;
+   *   survivors count as a successful send against the reserved quota.
+   */
+  async function refundFullDispatch() {
+    if (!tenantId) return;
+    let n = recList.length;
+    try {
+      const [[row]] = await pool.query(
+        'SELECT recipient_count FROM email_dispatches WHERE dispatch_uid=? LIMIT 1',
+        [dispatchUid]
+      );
+      if (row && row.recipient_count != null) n = Number(row.recipient_count) || n;
+    } catch (_) { /* fall back to recList.length */ }
+    if (n > 0) await refundMonthlyQuota(pool, tenantId, n);
+  }
 
   try {
     let valid = [...recList];
@@ -152,6 +194,7 @@ const dispatchWorker = new Worker('email-dispatch', async (job) => {
 
     if (valid.length === 0) {
       await pool.query('UPDATE email_dispatches SET status = "failed", error_message = ? WHERE dispatch_uid = ?', ['ALL_RECIPIENTS_BLOCKED', dispatchUid]);
+      await refundFullDispatch();
       return;
     }
 
@@ -172,6 +215,7 @@ const dispatchWorker = new Worker('email-dispatch', async (job) => {
       for (const addr of valid) {
         await emitWebhookEvent(pool, { tenantId, dispatchUid, eventType: 'failed', email: addr, reason: 'MISSING_MAILWIZZ_API_KEY' });
       }
+      await refundFullDispatch();
       return;
     }
 
@@ -221,6 +265,7 @@ const dispatchWorker = new Worker('email-dispatch', async (job) => {
     for (const addr of recList) {
       await emitWebhookEvent(pool, { tenantId, dispatchUid, eventType: evType, email: addr, reason: errMsg });
     }
+    await refundFullDispatch();
   }
 }, { connection: redisConnection, concurrency: 3 });
 

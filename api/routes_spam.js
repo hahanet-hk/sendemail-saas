@@ -1,3 +1,5 @@
+import { isSuperAdmin } from "./domains/billing/index.js";
+
 const RSPAMD_URL = process.env.RSPAMD_INTERNAL_URL || "http://sendemail-rspamd:11334";
 
 export function buildRawMime({ from_email, from_name, to_email, subject, html, text }) {
@@ -43,7 +45,11 @@ export function registerSpamRoutes(app, pool, auth) {
     }
   });
 
+  // Shared Rspamd Bayes model — only SuperAdmin may train (tenant pollute risk).
   app.post("/api/v1/tools/spam-learn", auth, async (req, res) => {
+    if (!(await isSuperAdmin(pool, req.user))) {
+      return res.status(403).json({ error: "SUPERADMIN_REQUIRED", message: "spam-learn 僅限 SuperAdmin。" });
+    }
     const { type, from_email, from_name, to_email, subject, html, text } = req.body || {};
     if (!["spam", "ham"].includes(type)) return res.status(400).json({ error: "INVALID_LEARN_TYPE" });
     if (!subject && !html && !text) return res.status(400).json({ error: "MISSING_CONTENT" });

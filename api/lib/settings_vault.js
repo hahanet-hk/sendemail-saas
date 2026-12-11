@@ -2,8 +2,11 @@ import crypto from 'node:crypto';
 import Redis from 'ioredis';
 
 const ALGO = 'aes-256-gcm';
-const REDIS_CACHE_KEY = 'sendemail:v42:system_settings_all';
+/** Redis holds ciphertext rows only — never a fully decrypted map. */
+const REDIS_CACHE_KEY = 'sendemail:v42:system_settings_cipher';
 const REDIS_TTL_SEC = 300;
+/** Legacy key that stored plaintext secrets; always delete on write/read miss path. */
+const REDIS_LEGACY_PLAIN_KEY = 'sendemail:v42:system_settings_all';
 
 function getMasterKey() {
   const rawMaster = process.env.SETTINGS_MASTER_KEY || process.env.DB_PASSWORD;
@@ -43,17 +46,40 @@ export function maskSecretValue(plainValue) {
   return `${str.slice(0, 3)}****${str.slice(-4)}`;
 }
 
+function rowsToDecryptedMap(rows) {
+  const map = {};
+  for (const row of rows) {
+    let plain = null;
+    if (row.value_encrypted !== null && row.value_encrypted !== undefined) {
+      plain = row.is_secret ? decryptSecret(row.value_encrypted) : row.value_encrypted;
+    }
+    map[row.setting_key] = {
+      key: row.setting_key,
+      group: row.setting_group,
+      value: plain,
+      is_secret: Boolean(row.is_secret),
+      updated_by: row.updated_by,
+      updated_at: row.updated_at,
+    };
+  }
+  return map;
+}
+
 export class SettingsVault {
   constructor(dbPool, redisConfig) {
     this.db = dbPool;
     this.redis = redisConfig ? new Redis({ ...redisConfig, maxRetriesPerRequest: 2 }) : null;
   }
 
-  async getAllDecryptedMap() {
+  /** Load raw DB-shaped rows (secrets still encrypted as v1:...). */
+  async _loadCipherRows() {
     if (this.redis) {
       try {
         const cached = await this.redis.get(REDIS_CACHE_KEY);
-        if (cached) return JSON.parse(cached);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) return parsed;
+        }
       } catch (err) {
         console.warn('[SettingsVault] Redis read fallback:', err.message);
       }
@@ -63,30 +89,23 @@ export class SettingsVault {
       'SELECT setting_key, setting_group, value_encrypted, is_secret, updated_by, updated_at FROM system_settings'
     );
 
-    const map = {};
-    for (const row of rows) {
-      let plain = null;
-      if (row.value_encrypted !== null) {
-        plain = row.is_secret ? decryptSecret(row.value_encrypted) : row.value_encrypted;
-      }
-      map[row.setting_key] = {
-        key: row.setting_key,
-        group: row.setting_group,
-        value: plain,
-        is_secret: Boolean(row.is_secret),
-        updated_by: row.updated_by,
-        updated_at: row.updated_at,
-      };
-    }
-
     if (this.redis) {
       try {
-        await this.redis.set(REDIS_CACHE_KEY, JSON.stringify(map), 'EX', REDIS_TTL_SEC);
+        await this.redis
+          .multi()
+          .set(REDIS_CACHE_KEY, JSON.stringify(rows), 'EX', REDIS_TTL_SEC)
+          .del(REDIS_LEGACY_PLAIN_KEY)
+          .exec();
       } catch (err) {
         console.warn('[SettingsVault] Redis write failed:', err.message);
       }
     }
-    return map;
+    return rows;
+  }
+
+  async getAllDecryptedMap() {
+    const rows = await this._loadCipherRows();
+    return rowsToDecryptedMap(rows);
   }
 
   async get(settingKey, fallbackEnvKey = null) {
@@ -147,7 +166,7 @@ export class SettingsVault {
 
     if (this.redis) {
       try {
-        await this.redis.del(REDIS_CACHE_KEY);
+        await this.redis.del(REDIS_CACHE_KEY, REDIS_LEGACY_PLAIN_KEY);
       } catch (err) {
         console.warn('[SettingsVault] Redis cache invalidation failed:', err.message);
       }

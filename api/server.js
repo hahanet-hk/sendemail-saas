@@ -2,7 +2,7 @@ import { registerBillingOauthLiveRoutes } from "./routes_billing_oauth_live.js";
 import { registerTrackingRoutes } from "./routes_tracking.js";
 import { registerAuthSecurityRoutes } from "./routes_auth_security.js";
 import { registerSuperAdminCmsRoutes } from "./routes_superadmin_cms.js";
-import { registerBillingAndSsoRoutes } from "./routes_billing_sso.js";
+import { registerBillingAndSsoRoutes, isSuperAdmin } from "./routes_billing_sso.js";
 import { registerAutomationRoutes } from "./routes_automations.js";
 import { registerBounceRoutes, registerBounceGuard } from "./routes_bounces.js";
 import { registerPreflightRoutes } from "./routes_preflight.js";
@@ -14,7 +14,8 @@ import path from 'node:path';
 import mysql from 'mysql2/promise';
 import { Queue } from 'bullmq';
 import { sha256, parseCookies, clearSessionCookie } from './auth.js';
-import { ensureTenant, registerAuthRoutes } from './routes_auth.js';
+import { ensureTenant } from './domains/auth/index.js';
+import { registerAuthRoutes } from './routes_auth.js';
 import { registerDomainRoutes } from './routes_domains.js';
 import { registerChannelRoutes } from './routes_channels.js';
 import { registerSendRoutes } from './routes_send.js';
@@ -36,10 +37,18 @@ async function authenticateTenant(req, res, next) {
   try {
     const auth = req.headers.authorization || '', bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
     if (bearer) {
+      // Primary: hashed api_keys
       const [kr] = await pool.query('SELECT k.id AS kid, k.scopes, t.* FROM sendemail_saas.api_keys k JOIN sendemail_saas.tenants t ON t.id=k.tenant_id WHERE k.key_hash=? AND k.revoked_at IS NULL AND t.status="active" LIMIT 1', [sha256(bearer)]);
       if (kr.length) { req.tenant = kr[0]; pool.query('UPDATE sendemail_saas.api_keys SET last_used_at=NOW(), last_used_ip=? WHERE id=?', [String(req.ip || '').slice(0, 45), kr[0].kid]).catch(() => {}); return next(); }
-      const [lr] = await pool.query('SELECT * FROM sendemail_saas.tenants WHERE api_token=? AND status="active" LIMIT 1', [bearer]);
-      if (lr.length) { req.tenant = lr[0]; return next(); }
+      // DEPRECATED: plaintext tenants.api_token — migration only; require ALLOW_LEGACY_API_TOKEN=1
+      if (process.env.ALLOW_LEGACY_API_TOKEN === '1') {
+        const [lr] = await pool.query('SELECT * FROM sendemail_saas.tenants WHERE api_token=? AND status="active" LIMIT 1', [bearer]);
+        if (lr.length) {
+          console.warn('[auth] DEPRECATED: authenticated via tenants.api_token (ALLOW_LEGACY_API_TOKEN); migrate to hashed api_keys');
+          req.tenant = lr[0];
+          return next();
+        }
+      }
       return res.status(401).json({ error: 'INVALID_OR_REVOKED_API_KEY' });
     }
     const tok = parseCookies(req).se_session;
@@ -61,13 +70,13 @@ app.get("/api/v1/openapi.yaml", (req, res) => {
 });
 
 const limiter = createRateLimiter(redisConnection);
-app.use("/api/v1/auth/login", limiter({ bucket: "auth", max: 15, windowMs: 60000 }));
-app.use("/api/v1/auth/register", limiter({ bucket: "auth", max: 15, windowMs: 60000 }));
+app.use("/api/v1/auth/login", limiter({ bucket: "auth", max: 15, windowMs: 60000, failMode: "closed" }));
+app.use("/api/v1/auth/register", limiter({ bucket: "auth", max: 15, windowMs: 60000, failMode: "closed" }));
 for (const m of ['get','post','put','patch','delete']) { const o = app[m].bind(app); app[m] = (p, ...hs) => o(p, ...hs.map(h => typeof h === 'function' && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)); }
 process.on('unhandledRejection', e => console.error('[API Reject]', e));
-app.use("/api/v1/send", limiter({ bucket: "dispatch", max: 120, windowMs: 60000 }));
-app.use("/api/v1/verify", limiter({ bucket: "dispatch", max: 120, windowMs: 60000 }));
-app.use("/api/v1", limiter({ bucket: "global", max: 600, windowMs: 60000 }));
+app.use("/api/v1/send", limiter({ bucket: "dispatch", max: 120, windowMs: 60000, failMode: "closed" }));
+app.use("/api/v1/verify", limiter({ bucket: "dispatch", max: 120, windowMs: 60000, failMode: "closed" }));
+app.use("/api/v1", limiter({ bucket: "global", max: 600, windowMs: 60000, failMode: "open" }));
 registerAuthSecurityRoutes(app, pool, authenticateTenant, redisConnection, dispatchQueue);
 registerAuthRoutes(app, pool, authenticateTenant);
 registerDomainRoutes(app, pool, authenticateTenant);
@@ -83,11 +92,15 @@ registerPreflightRoutes(app, pool, authenticateTenant);
 registerBounceRoutes(app, pool, authenticateTenant);
 registerAutomationRoutes(app, pool, authenticateTenant, redisConnection);
 registerBillingOauthLiveRoutes(app, pool, authenticateTenant, redisConnection);
-registerBillingAndSsoRoutes(app, pool, authenticateTenant);
+registerBillingAndSsoRoutes(app, pool, authenticateTenant, redisConnection);
 registerSuperAdminCmsRoutes(app, pool, authenticateTenant, redisConnection);
 await registerVerifyRoutes(app, pool, authenticateTenant, verifyQueue);
 await registerTemplateRoutes(app, pool, authenticateTenant);
 app.get("/api/v1/billing/reset-logs", authenticateTenant, async (req, res) => {
+  // Session auth sets req.user; API-key auth only sets req.tenant — SuperAdmin requires user email.
+  if (!(await isSuperAdmin(pool, req.user))) {
+    return res.status(403).json({ error: "SUPERADMIN_REQUIRED" });
+  }
   try {
     const [rows] = await pool.query("SELECT id, cycle_key, tenants_reset_count, total_quota_cleared, executed_at FROM quota_reset_logs ORDER BY cycle_key DESC LIMIT 24");
     res.json({ logs: rows });

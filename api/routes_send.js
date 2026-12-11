@@ -2,6 +2,15 @@ import { analyzeWithRspamd } from "./routes_spam.js";
 import crypto from "node:crypto";
 import { renderTemplateString } from "./routes_templates.js";
 import { reserveMonthlyQuota, refundMonthlyQuota } from "./billing_guard.js";
+import {
+  extractIdempotencyKey,
+  findIdempotentDispatch,
+  recordIdempotentDispatch,
+  buildDispatchJobPayload,
+  insertDispatchRow,
+  markDispatchFailed,
+  enqueueDispatchJob
+} from "./domains/dispatch/index.js";
 
 export function registerSendRoutes(app, pool, auth, dispatchQueue) {
   app.post("/api/v1/send", auth, async (req, res) => {
@@ -35,11 +44,23 @@ export function registerSendRoutes(app, pool, auth, dispatchQueue) {
       return res.status(202).json({ dispatch_uid: uid, mode: "sandbox", template_id: template_id || null, recipient_count: rec.length, spam_check: spam, status: "captured_in_sandbox" });
     }
 
+    const idemKey = extractIdempotencyKey(req);
+    if (idemKey) {
+      const prior = await findIdempotentDispatch(pool, req.tenant.id, idemKey);
+      if (prior) {
+        const body = prior.response && typeof prior.response === "object"
+          ? prior.response
+          : { dispatch_uid: prior.dispatch_uid, status: "queued", idempotent_replay: true };
+        return res.status(202).json({ ...body, idempotent_replay: true });
+      }
+    }
+
     const [supRows] = await pool.query("SELECT email FROM suppressions WHERE tenant_id=? AND email IN (?)", [req.tenant.id, rec]);
     const blocked = new Set(supRows.map(r => r.email));
     const cleanRec = rec.filter(e => !blocked.has(e));
     if (!cleanRec.length) return res.status(200).json({ status: "suppressed_all", suppressed_count: blocked.size });
 
+    // reserve → insert dispatch(+idem key) → queue.add; queue 失敗 refund
     const quota = await reserveMonthlyQuota(pool, req.tenant.id, cleanRec.length);
     if (!quota.ok) {
       return res.status(402).json({
@@ -51,23 +72,67 @@ export function registerSendRoutes(app, pool, auth, dispatchQueue) {
       });
     }
 
-    const mode = cleanRec.length === 1 ? "transactional" : "campaign", uid = crypto.randomUUID();
-    try {
-      await pool.query("INSERT INTO email_dispatches (tenant_id,dispatch_uid,mode,subject,recipient_count,status) VALUES (?,?,?,?,?,\"queued\")", [req.tenant.id, uid, mode, sub, cleanRec.length]);
-      await dispatchQueue.add("dispatch-email", { dispatchUid: uid, tenantId: req.tenant.id, mwApiKey: req.tenant.mw_api_key, channelId: channel_id || null, mode, subject: sub, html: bodyHtml, text: bodyText, fromName: from_name || req.tenant.name, fromEmail: from_email || req.tenant.email, recipients: cleanRec, skipVerification: Boolean(skip_verification) }, { attempts: 3, backoff: { type: "exponential", delay: 2000 }, removeOnComplete: 1000, removeOnFail: 2000 });
-    } catch (err) {
-      await refundMonthlyQuota(pool, req.tenant.id, cleanRec.length);
-      return res.status(500).json({ error: "DISPATCH_QUEUE_FAILED", message: err.message });
-    }
-
-    res.status(202).json({
-      dispatch_uid: uid,
+    const mode = cleanRec.length === 1 ? "transactional" : "campaign";
+    const responseBase = {
       mode,
       template_id: template_id || null,
       recipient_count: cleanRec.length,
       suppressed_count: blocked.size,
       quota_remaining: quota.remaining,
       status: "queued"
-    });
+    };
+
+    let dispatchUid = null;
+    try {
+      dispatchUid = await insertDispatchRow(pool, {
+        tenantId: req.tenant.id,
+        mode,
+        subject: sub,
+        recipientCount: cleanRec.length
+      });
+
+      const responseBody = { dispatch_uid: dispatchUid, ...responseBase };
+
+      if (idemKey) {
+        const recorded = await recordIdempotentDispatch(
+          pool,
+          req.tenant.id,
+          idemKey,
+          dispatchUid,
+          responseBody
+        );
+        if (recorded.replay && recorded.existing) {
+          await markDispatchFailed(pool, req.tenant.id, dispatchUid, "IDEMPOTENT_LOSER");
+          await refundMonthlyQuota(pool, req.tenant.id, cleanRec.length);
+          const body = recorded.existing.response && typeof recorded.existing.response === "object"
+            ? recorded.existing.response
+            : { dispatch_uid: recorded.existing.dispatch_uid, status: "queued", idempotent_replay: true };
+          return res.status(202).json({ ...body, idempotent_replay: true });
+        }
+      }
+
+      const jobData = buildDispatchJobPayload({
+        dispatchUid,
+        tenantId: req.tenant.id,
+        channelId: channel_id || null,
+        mode,
+        subject: sub,
+        html: bodyHtml,
+        text: bodyText,
+        fromName: from_name || req.tenant.name,
+        fromEmail: from_email || req.tenant.email,
+        recipients: cleanRec,
+        skipVerification: Boolean(skip_verification)
+      });
+
+      await enqueueDispatchJob(dispatchQueue, jobData);
+      return res.status(202).json(responseBody);
+    } catch (err) {
+      if (dispatchUid) {
+        await markDispatchFailed(pool, req.tenant.id, dispatchUid, err?.message || "DISPATCH_QUEUE_FAILED");
+      }
+      await refundMonthlyQuota(pool, req.tenant.id, cleanRec.length);
+      return res.status(500).json({ error: "DISPATCH_QUEUE_FAILED", message: err.message });
+    }
   });
 }

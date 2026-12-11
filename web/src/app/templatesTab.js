@@ -89,7 +89,7 @@ export default function TemplatesTab({ onRefresh }) {
             </div>
             <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
               <div style={{ background: '#f8fafc', padding: '6px 10px', fontSize: 12, borderBottom: '1px solid #e2e8f0' }}><strong>{renderTpl(sub, vars)}</strong></div>
-              <iframe title="Preview" srcDoc={renderTpl(html, vars)} style={{ width: '100%', height: 170, border: 0 }} />
+              <iframe title="Preview" srcDoc={renderTpl(html, vars)} sandbox="" referrerPolicy="no-referrer" style={{ width: '100%', height: 170, border: 0 }} />
             </div>
           </div>
 

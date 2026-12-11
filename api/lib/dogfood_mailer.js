@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { sha256 } from '../auth.js';
+import { insertAndEnqueueDispatch } from '../domains/dispatch/index.js';
 
 export async function issueAuthToken(pool, { userId, tenantId = null, email, purpose, ttlMinutes = 30 }) {
   const rawToken = crypto.randomBytes(24).toString('hex');
@@ -27,26 +28,22 @@ export async function sendDogfoodEmail(pool, dispatchQueue, { to, fromEmail = 'n
 
   const dispatchUid = 'sys_' + crypto.randomBytes(10).toString('hex');
   const plainText = textBody || String(htmlBody || subject).replace(/<[^>]+>/g, ' ').trim();
-  await pool.query(
-    'INSERT INTO sendemail_saas.email_dispatches (tenant_id, dispatch_uid, mode, subject, recipient_count, status, created_at) VALUES (?, ?, "transactional", ?, 1, "queued", NOW())',
-    [sysTenant.id, dispatchUid, subject]
-  );
 
-  if (dispatchQueue) {
-    await dispatchQueue.add('dispatch-email', {
-      dispatchUid,
-      tenantId: sysTenant.id,
-      mwApiKey: effectiveMwKey,
-      channelId: null,
-      mode: 'transactional',
-      subject,
-      html: htmlBody,
-      text: plainText,
-      fromName,
-      fromEmail,
-      recipients: [to],
-      skipVerification: true
-    }, { attempts: 3, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 1000, removeOnFail: 2000 });
-  }
+  // Job payload carries tenantId only — worker loads mw_api_key from DB.
+  await insertAndEnqueueDispatch(pool, dispatchQueue, {
+    tenantId: sysTenant.id,
+    dispatchUid,
+    mode: 'transactional',
+    subject,
+    recipientCount: 1,
+    channelId: null,
+    html: htmlBody,
+    text: plainText,
+    fromName,
+    fromEmail,
+    recipients: [to],
+    skipVerification: true
+  });
+
   return { dispatchUid, to, subject };
 }

@@ -28,12 +28,18 @@ export default function WebhooksTab() {
     if (r.ok) { setNewSecret(d.signing_secret); setUrl(''); load(); }
   }
   async function testEndpoint(id) { setBusy(true); await fetch('/api/v1/webhooks/' + id + '/test', { method: 'POST' }); setBusy(false); load(); }
-  async function removeEndpoint(id) { await fetch('/api/v1/webhooks/' + id, { method: 'DELETE' }); load(); }
+  async function removeEndpoint(id) {
+    if (!window.confirm('Delete this webhook endpoint? Deliveries to this URL will stop.')) return;
+    await fetch('/api/v1/webhooks/' + id, { method: 'DELETE' });
+    load();
+  }
   async function simulateIngest(e) {
-    e.preventDefault(); if (!simEmail.trim()) return; setBusy(true); setSimMsg('');
+    e.preventDefault(); if (!simEmail.trim()) return;
+    if (!window.confirm(`Trigger ${simType} ingest for ${simEmail.trim()}? Hard bounce / complaint / unsub may auto-suppress.`)) return;
+    setBusy(true); setSimMsg('');
     const r = await fetch('/api/v1/webhooks/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_type: simType, email: simEmail, reason: 'Console simulation' }) });
     const d = await r.json(); setBusy(false);
-    if (r.ok) { setSimMsg(`Event \${d.event_type} processed for \${d.email} (Auto-Suppressed: \${d.auto_suppressed ? 'YES' : 'NO'})`); setSimEmail(''); load(); }
+    if (r.ok) { setSimMsg(`Event ${d.event_type} processed for ${d.email} (Auto-Suppressed: ${d.auto_suppressed ? 'YES' : 'NO'})`); setSimEmail(''); load(); }
   }
   const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18 };
   const inp = { padding: 9, borderRadius: 8, border: '1px solid #cbd5e1' };

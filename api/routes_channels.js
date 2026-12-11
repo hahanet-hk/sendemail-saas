@@ -1,14 +1,9 @@
-import crypto from "node:crypto";
+import {
+  encryptCreds,
+  hasChannelCredentialsKey,
+} from "./domains/security/channel_crypto.js";
 
-const ENC_KEY = crypto.createHash("sha256").update(process.env.DB_PASSWORD || "sendemail-secret").digest();
 const ALLOWED = new Set(["platform_transactional", "platform_marketing", "byo_google_oauth", "byo_smtp"]);
-
-function encryptCreds(obj) {
-  if (!obj) return null;
-  const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv("aes-256-gcm", ENC_KEY, iv);
-  const enc = Buffer.concat([cipher.update(JSON.stringify(obj), "utf8"), cipher.final()]);
-  return `${iv.toString("hex")}:${cipher.getAuthTag().toString("hex")}:${enc.toString("hex")}`;
-}
 
 export function registerChannelRoutes(app, pool, auth) {
   app.get("/api/v1/channels", auth, async (req, res) => {
@@ -26,6 +21,12 @@ export function registerChannelRoutes(app, pool, auth) {
     const { channel_name, provider_type, from_email, from_name, domain_id, credentials, is_default, weight } = req.body || {};
     if (!channel_name || !provider_type || !from_email) return res.status(400).json({ error: "MISSING_FIELDS" });
     if (!ALLOWED.has(provider_type)) return res.status(400).json({ error: "INVALID_PROVIDER_TYPE" });
+    if (credentials && !hasChannelCredentialsKey()) {
+      return res.status(503).json({
+        error: "CHANNEL_CREDENTIALS_KEY_MISSING",
+        message: "Set CHANNEL_CREDENTIALS_KEY (or SETTINGS_MASTER_KEY / DB_PASSWORD) before creating channels with credentials",
+      });
+    }
     const email = String(from_email).trim().toLowerCase(), domPart = email.split("@")[1] || "";
     if (!domPart) return res.status(400).json({ error: "INVALID_FROM_EMAIL" });
 
@@ -51,6 +52,12 @@ export function registerChannelRoutes(app, pool, auth) {
     const [[cur]] = await pool.query("SELECT * FROM sending_channels WHERE id=? AND tenant_id=? LIMIT 1", [req.params.id, req.tenant.id]);
     if (!cur) return res.status(404).json({ error: "NOT_FOUND" });
     const { channel_name, from_name, is_default, weight, status, credentials } = req.body || {};
+    if (credentials && !hasChannelCredentialsKey()) {
+      return res.status(503).json({
+        error: "CHANNEL_CREDENTIALS_KEY_MISSING",
+        message: "Set CHANNEL_CREDENTIALS_KEY (or SETTINGS_MASTER_KEY / DB_PASSWORD) before updating channel credentials",
+      });
+    }
     if (is_default) await pool.query("UPDATE sending_channels SET is_default=0 WHERE tenant_id=?", [req.tenant.id]);
     const name = channel_name !== undefined ? String(channel_name).trim() : cur.channel_name;
     const fName = from_name !== undefined ? String(from_name).trim() : cur.from_name;

@@ -14,7 +14,7 @@ function loadAirwallexSdk() {
   });
 }
 
-export default function BillingTab({ onRefresh }) {
+export default function BillingTab({ onRefresh, isSuperAdmin = false }) {
   const [data, setData] = useState(null);
   const [saData, setSaData] = useState(null);
   const [currency, setCurrency] = useState('USD');
@@ -26,9 +26,14 @@ export default function BillingTab({ onRefresh }) {
   const load = useCallback(async () => {
     const r = await fetch('/api/v1/billing/plans');
     if (r.ok) { const j = await r.json(); setData(j); if (j.current?.billing_currency) setCurrency(j.current.billing_currency); }
-    const sa = await fetch('/api/v1/superadmin/overview');
-    if (sa.ok) setSaData(await sa.json());
-  }, []);
+    if (isSuperAdmin) {
+      const sa = await fetch('/api/v1/superadmin/overview');
+      if (sa.ok) setSaData(await sa.json());
+      else setSaData(null);
+    } else {
+      setSaData(null);
+    }
+  }, [isSuperAdmin]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -50,24 +55,49 @@ export default function BillingTab({ onRefresh }) {
   }, [activeIntent, load, onRefresh]);
 
   async function checkoutAndConfirm(payload) {
+    const label = payload.order_type === 'subscription'
+      ? `Subscribe to plan ${payload.plan_code}?`
+      : `Buy top-up package ${payload.topup_package}?`;
+    if (!window.confirm(label)) return;
     setBusy(true); setMsg(''); setActiveIntent(null);
     try {
       const r = await fetch('/api/v1/billing/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, currency }) });
       const ord = await r.json();
       if (!r.ok) return setMsg(ord.message || ord.error || 'Checkout failed');
-      if (ord.provider === 'airwallex' && ord.client_secret) {
-        setActiveIntent(ord);
+      if (ord.provider === 'airwallex') {
+        if (ord.client_secret) {
+          setActiveIntent(ord);
+          return;
+        }
+        setMsg(`Airwallex order ${ord.order_uid} created — complete payment via Elements; webhook will fulfill.`);
+        await load(); if (onRefresh) await onRefresh();
         return;
       }
-      if (ord.status !== 'paid') {
+      if (ord.status === 'paid') {
+        setMsg(payload.plan_code ? `Plan switched to ${payload.plan_code}.` : `Order ${ord.order_uid} already paid.`);
+        await load(); if (onRefresh) await onRefresh();
+        return;
+      }
+      if (ord.provider === 'sandbox_sim') {
+        if (!window.confirm(`Sandbox order ${ord.order_uid} (${currency} ${ord.amount}). Confirm to fulfill credits/plan?`)) {
+          setMsg(`Order ${ord.order_uid} created; sandbox confirm cancelled.`);
+          await load(); if (onRefresh) await onRefresh();
+          return;
+        }
         const c = await fetch(`/api/v1/billing/orders/${ord.order_uid}/confirm`, { method: 'POST' });
+        const cj = await c.json().catch(() => ({}));
         if (c.ok) setMsg(`Order ${ord.order_uid} (${currency} ${ord.amount}) confirmed & fulfilled.`);
-      } else { setMsg(`Plan switched to ${payload.plan_code}.`); }
+        else setMsg(cj.error || cj.message || 'Sandbox confirm failed');
+        await load(); if (onRefresh) await onRefresh();
+        return;
+      }
+      setMsg(`Order ${ord.order_uid} pending provider webhook; client confirm disabled.`);
       await load(); if (onRefresh) await onRefresh();
     } finally { setBusy(false); }
   }
 
   async function saAction(tenantId, action) {
+    if (!window.confirm(`SuperAdmin ${action} on tenant ${tenantId}?`)) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/v1/superadmin/tenants/${tenantId}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, add_credits: action === 'adjust' ? 5000 : 0, reason: 'SuperAdmin Console action' }) });
@@ -116,7 +146,7 @@ export default function BillingTab({ onRefresh }) {
         <h3 style={{ marginTop: 0 }}>Credit Ledger &amp; Billing Orders</h3>
         {data?.ledger?.length ? data.ledger.slice(0, 8).map((l) => (<div key={l.id} style={{ padding: '6px 0', borderBottom: '1px solid #f1f5f9', fontSize: 13 }}><strong style={{ color: l.delta >= 0 ? '#16a34a' : '#dc2626' }}>{l.delta >= 0 ? `+${l.delta}` : l.delta}</strong> · {l.reason} (Balance: {l.balance_after})</div>)) : <p style={{ fontSize: 13, color: '#64748b' }}>No ledger entries yet.</p>}
       </div>
-      {saData?.kpis && (
+      {isSuperAdmin && saData?.kpis && (
         <div style={{ ...card, border: '1px solid #cbd5e1', background: '#f8fafc' }}>
           <h3 style={{ marginTop: 0 }}>SuperAdmin Global Command Center</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 10, marginBottom: 14 }}>

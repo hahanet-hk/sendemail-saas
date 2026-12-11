@@ -3,6 +3,12 @@ import Redis from 'ioredis';
 import { hashPassword, sha256 } from './auth.js';
 import { SettingsVault } from './lib/settings_vault.js';
 import { issueAuthToken, sendDogfoodEmail } from './lib/dogfood_mailer.js';
+import {
+  UNVERIFIED_MONTHLY_QUOTA,
+  UNVERIFIED_CREDIT_BALANCE,
+  VERIFIED_UNLOCK_QUOTA,
+  VERIFIED_UNLOCK_CREDITS,
+} from './domains/auth/constants.js';
 
 const DISPOSABLE = new Set(['mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'yopmail.com', 'trashmail.com', 'throwawaymail.com', 'dispostable.com']);
 
@@ -30,10 +36,17 @@ export function registerAuthSecurityRoutes(app, pool, _authMw, redisConfig, disp
     const orig = res.json.bind(res);
     res.json = (p) => {
       if (res.statusCode === 201 && p?.user?.id && p?.tenant?.id) {
-        pool.query('UPDATE sendemail_saas.tenants SET email_verified=0, monthly_quota=50, credit_balance=50 WHERE id=?', [p.tenant.id]).catch(() => {});
+        pool.query(
+          'UPDATE sendemail_saas.tenants SET email_verified=0, monthly_quota=?, credit_balance=? WHERE id=?',
+          [UNVERIFIED_MONTHLY_QUOTA, UNVERIFIED_CREDIT_BALANCE, p.tenant.id]
+        ).catch(() => {});
         issueAuthToken(pool, { userId: p.user.id, tenantId: p.tenant.id, email: p.user.email, purpose: 'email_verify' })
           .then((tok) => sendDogfoodEmail(pool, dispatchQueue, { to: p.user.email, subject: 'Verify your SendEmail.ai account', htmlBody: `https://app.sendemail.ai/api/v1/auth/verify-email?token=${tok}` })).catch(() => {});
-        Object.assign(p.tenant, { email_verified: 0, monthly_quota: 50, credit_balance: 50 });
+        Object.assign(p.tenant, {
+          email_verified: 0,
+          monthly_quota: UNVERIFIED_MONTHLY_QUOTA,
+          credit_balance: UNVERIFIED_CREDIT_BALANCE,
+        });
       }
       return orig(p);
     };
@@ -51,8 +64,11 @@ export function registerAuthSecurityRoutes(app, pool, _authMw, redisConfig, disp
     const [rows] = await pool.query('SELECT * FROM sendemail_saas.auth_verification_tokens WHERE token_hash=? AND purpose="email_verify" AND used_at IS NULL AND expires_at>NOW() LIMIT 1', [sha256(String(req.query.token || ''))]);
     if (!rows.length) return res.status(400).json({ error: 'INVALID_OR_EXPIRED_TOKEN' });
     await pool.query('UPDATE sendemail_saas.auth_verification_tokens SET used_at=NOW() WHERE id=?', [rows[0].id]);
-    await pool.query('UPDATE sendemail_saas.tenants SET email_verified=1, monthly_quota=GREATEST(monthly_quota,1000), credit_balance=GREATEST(credit_balance,1000) WHERE owner_user_id=?', [rows[0].user_id]);
-    res.json({ ok: true, email_verified: 1, unlocked_quota: 1000 });
+    await pool.query(
+      'UPDATE sendemail_saas.tenants SET email_verified=1, monthly_quota=GREATEST(monthly_quota,?), credit_balance=GREATEST(credit_balance,?) WHERE owner_user_id=?',
+      [VERIFIED_UNLOCK_QUOTA, VERIFIED_UNLOCK_CREDITS, rows[0].user_id]
+    );
+    res.json({ ok: true, email_verified: 1, unlocked_quota: VERIFIED_UNLOCK_QUOTA });
   });
 
   app.post('/api/v1/auth/forgot-password', async (req, res) => {

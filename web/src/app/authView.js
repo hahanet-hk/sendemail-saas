@@ -1,12 +1,54 @@
 'use client';
 import { useState, useEffect } from 'react';
 
-const PLANS = [
-  { code: 'free', name: 'Free Sandbox', quota: '1,000 emails/mo', credits: '500 verify credits', usd: '$0', hkd: 'HK$0', twd: 'NT$0', desc: '即時沙盒測試、雙向 DNS 校驗與基礎 API' },
-  { code: 'starter', name: 'Starter Growth', quota: '25,000 emails/mo', credits: '5,000 verify credits', usd: '$29', hkd: 'HK$228', twd: 'NT$920', desc: '全自動 SPF/DKIM/DMARC 體檢、10 條 DAG 自動化流' },
-  { code: 'growth', name: 'Growth Scale', quota: '150,000 emails/mo', credits: '30,000 verify credits', usd: '$99', hkd: 'HK$775', twd: 'NT$3,150', desc: '專屬發信 IP、雙源退信熔斷保護與原生 A/B 自動勝出' },
-  { code: 'enterprise', name: 'Enterprise', quota: '1,000,000 emails/mo', credits: '200,000 verify credits', usd: '$399', hkd: 'HK$3,120', twd: 'NT$12,800', desc: '專屬投遞顧問、多通道負載均衡與 SLA 保障' }
+/** Slim local fallback only — CMS / plan_prices is the source of truth when available. */
+const FALLBACK_PLANS = [
+  { code: 'free', name: 'Free Sandbox', quota: '1,000 emails/mo', credits: '500 verify credits', usd: 0, hkd: 0, twd: 0, desc: '即時沙盒測試、雙向 DNS 校驗與基礎 API' },
+  { code: 'starter', name: 'Starter Growth', quota: '25,000 emails/mo', credits: '5,000 verify credits', usd: 29, hkd: 228, twd: 920, desc: '全自動 SPF/DKIM/DMARC 體檢、10 條 DAG 自動化流' },
+  { code: 'growth', name: 'Growth Scale', quota: '150,000 emails/mo', credits: '30,000 verify credits', usd: 99, hkd: 775, twd: 3150, desc: '專屬發信 IP、雙源退信熔斷保護與原生 A/B 自動勝出' },
+  { code: 'enterprise', name: 'Enterprise', quota: '1,000,000 emails/mo', credits: '200,000 verify credits', usd: 399, hkd: 3120, twd: 12800, desc: '專屬投遞顧問、多通道負載均衡與 SLA 保障' },
 ];
+
+const DEFAULT_SYMBOLS = { USD: '$', HKD: 'HK$', TWD: 'NT$' };
+
+function priceFromCurrencies(currencies, code, planCode, fallback) {
+  const row = (currencies || []).find((c) => c.currency_code === code);
+  const n = row?.plan_prices?.[planCode];
+  return typeof n === 'number' ? n : fallback;
+}
+
+function mergePlansFromCms(cms) {
+  const currencies = cms?.currencies || [];
+  const blocks = cms?.page?.content_blocks || {};
+  const meta = blocks.plans || blocks.plan_cards || {};
+  return FALLBACK_PLANS.map((p) => {
+    const m = meta[p.code] || {};
+    return {
+      ...p,
+      name: m.name || p.name,
+      quota: m.quota || m.emails || p.quota,
+      credits: m.credits || p.credits,
+      desc: m.desc || m.description || p.desc,
+      usd: priceFromCurrencies(currencies, 'USD', p.code, p.usd),
+      hkd: priceFromCurrencies(currencies, 'HKD', p.code, p.hkd),
+      twd: priceFromCurrencies(currencies, 'TWD', p.code, p.twd),
+    };
+  });
+}
+
+function resolvePlanAmount(plan, currency, currencies) {
+  const row = (currencies || []).find((c) => c.currency_code === currency);
+  if (row && typeof row.plan_prices?.[plan.code] === 'number') return row.plan_prices[plan.code];
+  if (currency === 'HKD') return plan.hkd;
+  if (currency === 'TWD') return plan.twd;
+  return plan.usd;
+}
+
+function formatPlanPrice(plan, currency, symbols, currencies) {
+  const amount = resolvePlanAmount(plan, currency, currencies);
+  const sym = symbols[currency] || DEFAULT_SYMBOLS[currency] || '';
+  return `${sym}${Number(amount).toLocaleString()}`;
+}
 
 export default function AuthView({ onSuccess }) {
   const [mode, setMode] = useState('login');
@@ -15,8 +57,43 @@ export default function AuthView({ onSuccess }) {
   const [fullName, setFullName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [currency, setCurrency] = useState('USD');
+  const [currencyOptions, setCurrencyOptions] = useState([
+    { code: 'USD', symbol: '$' },
+    { code: 'HKD', symbol: 'HK$' },
+    { code: 'TWD', symbol: 'NT$' },
+  ]);
+  const [plans, setPlans] = useState(FALLBACK_PLANS);
+  const [cmsCurrencies, setCmsCurrencies] = useState([]);
   const [tok, setTok] = useState(''); const [info, setInfo] = useState(''); const [err, setErr] = useState(''); useEffect(() => { const t = new URLSearchParams(window.location.search).get('token'); if (t) { setTok(t); setMode('reset'); } }, []);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch('/api/v1/public/cms?locale=en&slug=pricing');
+        if (!r.ok) throw new Error('cms_unavailable');
+        const cms = await r.json();
+        if (cancelled || !cms?.ok) return;
+        const merged = mergePlansFromCms(cms);
+        setPlans(merged);
+        setCmsCurrencies(cms.currencies || []);
+        if (cms.currencies?.length) {
+          setCurrencyOptions(cms.currencies.map((c) => ({
+            code: c.currency_code,
+            symbol: c.symbol || DEFAULT_SYMBOLS[c.currency_code] || c.currency_code,
+          })));
+        }
+        if (cms.default_currency) setCurrency(cms.default_currency);
+      } catch {
+        if (!cancelled) {
+          setPlans(FALLBACK_PLANS);
+          setCmsCurrencies([]);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   async function submit(e) {
     e.preventDefault(); setErr(''); setBusy(true);
@@ -29,21 +106,22 @@ export default function AuthView({ onSuccess }) {
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   }
 
-  async function ssoLogin(provider) {
-    setErr(''); setBusy(true);
-    try {
-      const targetEmail = email.trim() || `dev_${Date.now().toString().slice(-4)}@sendemail.ai`;
-      const r = await fetch('/api/v1/auth/sso/exchange', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, provider_uid: `${provider}_${targetEmail}`, email: targetEmail, name: fullName || targetEmail.split('@')[0] })
-      });
-      const d = await r.json();
-      if (!r.ok) setErr(d.message || d.error || 'SSO failed'); else onSuccess();
-    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+  function ssoLogin(provider) {
+    setErr('');
+    if (provider === 'google' || provider === 'github') {
+      window.location.href = `/api/v1/auth/sso/authorize?provider=${encodeURIComponent(provider)}`;
+      return;
+    }
+    if (provider === 'global_sso') {
+      setErr('Unified Portal SSO 需經信任 Hub 以 x-sso-hub-secret 驗證，無法在瀏覽器自報 email 登入。');
+      return;
+    }
+    setErr('需經 OAuth／Hub 驗證後才能登入。');
   }
 
   const inp = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid #cbd5e1', marginBottom: 10, fontSize: 14, boxSizing: 'border-box' };
+  const symbols = Object.fromEntries(currencyOptions.map((c) => [c.code, c.symbol]));
+  const freePlan = plans.find((p) => p.code === 'free') || FALLBACK_PLANS[0];
 
   return (
     <div style={{ maxWidth: 1120, margin: '0 auto', padding: '32px 20px 64px', color: '#0f172a' }}>
@@ -75,7 +153,7 @@ export default function AuthView({ onSuccess }) {
 
         <div style={{ background: '#fff', padding: 28, borderRadius: 16, border: '1px solid #e2e8f0', boxShadow: '0 10px 30px rgba(15,23,42,.06)' }}>
           <h2 style={{ margin: '0 0 4px', fontSize: 20 }}>{mode === 'login' ? 'Sign in to Console' : 'Create Free Workspace'}</h2>
-          <p style={{ margin: '0 0 16px', color: '#64748b', fontSize: 13 }}>Includes 1,000 free monthly emails &amp; 500 verify credits</p>
+          <p style={{ margin: '0 0 16px', color: '#64748b', fontSize: 13 }}>Includes {freePlan.quota} &amp; {freePlan.credits}</p>
           <form onSubmit={submit}>
             {mode === 'register' && <><input style={inp} placeholder="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} required /><input style={inp} placeholder="Beta Invite Code" value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} required /></>}
             <input style={inp} type="email" placeholder="Work Email" value={email} onChange={(e) => setEmail(e.target.value)} required={mode !== 'reset'} style={{ ...inp, display: mode === 'reset' ? 'none' : 'block' }} />{mode === 'reset' && <input style={inp} placeholder="Reset Token" value={tok} onChange={(e) => setTok(e.target.value)} required />}
@@ -86,12 +164,15 @@ export default function AuthView({ onSuccess }) {
             </button>
           </form>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 12 }}>
             <button type="button" disabled={busy} onClick={() => ssoLogin('google')} style={{ padding: '9px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
               Google SSO
             </button>
-            <button type="button" disabled={busy} onClick={() => ssoLogin('global_sso')} style={{ padding: '9px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
-              Unified Portal SSO
+            <button type="button" disabled={busy} onClick={() => ssoLogin('github')} style={{ padding: '9px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
+              GitHub SSO
+            </button>
+            <button type="button" disabled={busy} onClick={() => ssoLogin('global_sso')} title="需 Hub secret，禁止自報 email" style={{ padding: '9px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
+              Portal SSO
             </button>
           </div>
 
@@ -120,16 +201,16 @@ export default function AuthView({ onSuccess }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h2 style={{ margin: 0, fontSize: 20 }}>Transparent Multi-Currency Pricing (Airwallex)</h2>
           <select value={currency} onChange={(e) => setCurrency(e.target.value)} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontWeight: 600 }}>
-            <option value="USD">USD ($)</option>
-            <option value="HKD">HKD (HK$)</option>
-            <option value="TWD">TWD (NT$)</option>
+            {currencyOptions.map((c) => (
+              <option key={c.code} value={c.code}>{c.code} ({c.symbol})</option>
+            ))}
           </select>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 14 }}>
-          {PLANS.map((p) => (
+          {plans.map((p) => (
             <div key={p.code} style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 16 }}>
               <div style={{ fontWeight: 700 }}>{p.name}</div>
-              <div style={{ fontSize: 26, fontWeight: 800, margin: '8px 0' }}>{currency === 'HKD' ? p.hkd : currency === 'TWD' ? p.twd : p.usd}<span style={{ fontSize: 12, fontWeight: 400 }}>/mo</span></div>
+              <div style={{ fontSize: 26, fontWeight: 800, margin: '8px 0' }}>{formatPlanPrice(p, currency, symbols, cmsCurrencies)}<span style={{ fontSize: 12, fontWeight: 400 }}>/mo</span></div>
               <div style={{ fontSize: 12, color: '#0f172a', fontWeight: 600 }}>{p.quota}</div>
               <div style={{ fontSize: 12, color: '#2563eb', marginBottom: 8 }}>{p.credits}</div>
               <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.45 }}>{p.desc}</div>

@@ -13,6 +13,7 @@ const inp = { width: '100%', padding: '7px 10px', border: '1px solid #cbd5e1', b
 const btn = { padding: '7px 14px', borderRadius: 6, border: 'none', background: '#0f172a', color: '#fff', fontSize: 13, cursor: 'pointer' };
 
 export default function CmsAdminTab() {
+  const [allowed, setAllowed] = useState(null);
   const [sub, setSub] = useState('vault');
   const [msg, setMsg] = useState('');
   const [settings, setSettings] = useState([]);
@@ -31,6 +32,19 @@ export default function CmsAdminTab() {
     topup_prices: '{"pack_10k":15,"pack_50k":60,"pack_200k":199}',
   });
 
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch('/api/v1/superadmin/overview');
+        if (!cancelled) setAllowed(r.ok);
+      } catch {
+        if (!cancelled) setAllowed(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   const loadAll = useCallback(async () => {
     const [sR, lR, pR, cR] = await Promise.all([
       fetch('/api/v1/superadmin/settings'),
@@ -44,7 +58,7 @@ export default function CmsAdminTab() {
     if (cR.ok) { const j = await cR.json(); setCurrencies(j.currencies || []); }
   }, []);
 
-  useEffect(() => { loadAll(); }, [loadAll]);
+  useEffect(() => { if (allowed) loadAll(); }, [allowed, loadAll]);
 
   useEffect(() => {
     const found = pages.find((p) => p.page_slug === selSlug && p.locale_code === selLoc);
@@ -60,6 +74,13 @@ export default function CmsAdminTab() {
       setPForm({ seo_title: '', seo_description: '', og_image_url: '', schema_jsonld: '{}', content_blocks: '{}' });
     }
   }, [selSlug, selLoc, pages]);
+
+  if (allowed === false) {
+    return <div style={{ ...card, color: '#64748b', fontSize: 14 }}>僅限平台超級管理員存取 CMS &amp; Vault。</div>;
+  }
+  if (allowed === null) {
+    return <div style={{ padding: 24, color: '#64748b', fontSize: 13 }}>Checking SuperAdmin access...</div>;
+  }
 
   async function saveSettings() {
     const payload = Object.entries(edits).map(([setting_key, value]) => {

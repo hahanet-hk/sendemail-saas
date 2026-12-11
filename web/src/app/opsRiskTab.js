@@ -19,6 +19,10 @@ export default function OpsRiskTab() {
   async function submitBounce(e) {
     e.preventDefault();
     if (!simEmail.trim()) return;
+    const warn = simType === 'hard' || simType === 'complaint'
+      ? `Ingest ${simType} bounce for ${simEmail.trim()}? This may suppress the address and affect reputation.`
+      : `Ingest ${simType} bounce for ${simEmail.trim()}?`;
+    if (!window.confirm(warn)) return;
     setBusy(true);
     try {
       const r = await fetch('/api/v1/bounces/ingest', {
@@ -30,6 +34,11 @@ export default function OpsRiskTab() {
   }
 
   async function resolveAlert(uid, action) {
+    const label = action === 'banned' ? 'BAN' : 'RELEASE';
+    const msg = action === 'banned'
+      ? 'Ban this alert / tenant sending path? This is a destructive ops action.'
+      : 'Release this alert and restore sending? Confirm before continuing.';
+    if (!window.confirm(`${label}: ${msg}`)) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/v1/ops/alerts/${uid}/resolve`, {

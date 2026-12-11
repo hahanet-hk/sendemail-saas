@@ -1,14 +1,55 @@
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 
-const SEC = crypto.createHash("sha256").update(process.env.DB_PASSWORD || "sendemail-secret").digest();
+/**
+ * Prefer CHANNEL_CREDENTIALS_KEY / SETTINGS_MASTER_KEY; DB_PASSWORD allowed as last resort
+ * for parity with older API encrypt paths. Never fall back to a hardcoded secret string.
+ */
+function resolveCredentialsKeyMaterial() {
+  const raw =
+    process.env.CHANNEL_CREDENTIALS_KEY ||
+    process.env.SETTINGS_MASTER_KEY ||
+    process.env.DB_PASSWORD;
+  if (!raw) {
+    throw new Error(
+      "CHANNEL_CREDENTIALS_KEY (or SETTINGS_MASTER_KEY / DB_PASSWORD) is required to decrypt channel credentials"
+    );
+  }
+  return crypto.createHash("sha256").update(raw).digest();
+}
 
 function decryptCreds(raw) {
   if (!raw) return {};
+  const key = resolveCredentialsKeyMaterial();
   const [ivH, tagH, encH] = String(raw).split(":");
-  const d = crypto.createDecipheriv("aes-256-gcm", SEC, Buffer.from(ivH, "hex"));
+  const d = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivH, "hex"));
   d.setAuthTag(Buffer.from(tagH, "hex"));
   return JSON.parse(Buffer.concat([d.update(Buffer.from(encH, "hex")), d.final()]).toString("utf8"));
+}
+
+/** Sync with api/domains/security/channel_crypto.js decryptDkimPrivateKey (v1: AES-GCM or legacy PEM). */
+function resolveDkimKeyMaterial() {
+  const raw =
+    process.env.DKIM_PRIVATE_KEY_SECRET ||
+    process.env.CHANNEL_CREDENTIALS_KEY ||
+    process.env.SETTINGS_MASTER_KEY ||
+    process.env.DB_PASSWORD;
+  if (!raw) {
+    throw new Error("DKIM_PRIVATE_KEY_SECRET (or CHANNEL_CREDENTIALS_KEY / SETTINGS_MASTER_KEY / DB_PASSWORD) required to decrypt DKIM");
+  }
+  return crypto.createHash("sha256").update(raw).digest();
+}
+
+function decryptDkimPrivateKey(stored) {
+  if (!stored || typeof stored !== "string") return null;
+  if (!stored.startsWith("v1:")) return stored;
+  const parts = stored.split(":");
+  if (parts.length !== 4) throw new Error("Invalid DKIM AES-256-GCM payload format");
+  const [, ivHex, tagHex, dataHex] = parts;
+  const key = resolveDkimKeyMaterial();
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
+  decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+  return Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]).toString("utf8");
 }
 
 function buildHeaders(mode, tenantId, recipient) {
@@ -58,7 +99,14 @@ export async function dispatchViaChannel(pool, { tenantId, channelId, mode, from
       return null;
     }
     try {
-      const creds = decryptCreds(ch.encrypted_credentials);
+      let creds;
+      try {
+        creds = decryptCreds(ch.encrypted_credentials);
+      } catch (decErr) {
+        console.error(`[channel_dispatcher] skip decrypt channel=${ch.id}:`, decErr.message);
+        if (channelId) throw decErr;
+        continue;
+      }
       const effFrom = ch.from_email || fromEmail;
       const effName = ch.from_name || fromName;
       let msgId = "sent";
@@ -67,7 +115,15 @@ export async function dispatchViaChannel(pool, { tenantId, channelId, mode, from
       } else if (ch.provider_type === "byo_smtp") {
         const domain = String(effFrom).split("@")[1]?.toLowerCase() || "";
         const [domRows] = await pool.query("SELECT dkim_selector,dkim_private_key FROM sending_domains WHERE tenant_id=? AND domain=? AND dkim_private_key IS NOT NULL LIMIT 1", [tenantId, domain]);
-        const dkim = domRows.length ? { domainName: domain, keySelector: domRows[0].dkim_selector, privateKey: domRows[0].dkim_private_key } : undefined;
+        let dkim;
+        if (domRows.length) {
+          try {
+            const privateKey = decryptDkimPrivateKey(domRows[0].dkim_private_key);
+            if (privateKey) dkim = { domainName: domain, keySelector: domRows[0].dkim_selector, privateKey };
+          } catch (dkimErr) {
+            console.error(`[channel_dispatcher] DKIM decrypt failed for ${domain}:`, dkimErr.message);
+          }
+        }
         const tx = nodemailer.createTransport({ host: creds.host, port: Number(creds.port || 587), secure: Number(creds.port) === 465, auth: creds.user ? { user: creds.user, pass: creds.pass } : undefined, dkim });
         const info = await tx.sendMail({ from: effName ? `"${effName}" <${effFrom}>` : effFrom, to: recipients.join(", "), subject, html: html || undefined, text: text || undefined, headers });
         msgId = info.messageId || "smtp_sent";

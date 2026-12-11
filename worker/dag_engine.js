@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Worker, Queue } from 'bullmq';
 import { buildAutomationDispatchPayload } from './automation_dispatch_payload.js';
+import { reserveMonthlyQuota, refundMonthlyQuota } from './lib/quota.js';
 
 export { buildAutomationDispatchPayload };
 
@@ -41,34 +42,41 @@ export function startDagWorker(pool, redisConnection) {
       nextUid = passed ? step.next_step_uid : (step.branch_false_step_uid || step.next_step_uid);
     } else if (step.node_type === 'send_email') {
       const [[t]] = await pool.query(
-        'SELECT id, name, email, mw_api_key, monthly_quota, used_quota, sending_frozen_at FROM tenants WHERE id=? LIMIT 1',
+        'SELECT id, name, email, sending_frozen_at FROM tenants WHERE id=? LIMIT 1',
         [run.tenant_id]
       );
-      if (t && !t.sending_frozen_at && t.used_quota < t.monthly_quota) {
-        const dispatchUid = crypto.randomUUID();
-        const subj = String(cfg.subject || 'Automated Message').replace(/\{\{email\}\}/g, run.contact_email);
-        const html = String(cfg.html || '<p>Hello!</p>').replace(/\{\{email\}\}/g, run.contact_email);
-        const text = String(cfg.text || '').replace(/\{\{email\}\}/g, run.contact_email);
-        const payload = buildAutomationDispatchPayload({
-          dispatchUid,
-          tenant: t,
-          contactEmail: run.contact_email,
-          cfg,
-          subject: subj,
-          html,
-          text
-        });
-        await pool.query('UPDATE tenants SET used_quota = used_quota + 1 WHERE id=?', [t.id]);
-        await pool.query(
-          'INSERT INTO email_dispatches (dispatch_uid, tenant_id, mode, from_email, subject, recipient_count, status) VALUES (?,?,?,?,?,?,?)',
-          [dispatchUid, t.id, payload.mode, payload.fromEmail, subj, 1, 'queued']
-        );
-        await dispatchQueue.add('dispatch-email', payload, {
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 2000 },
-          removeOnComplete: 1000,
-          removeOnFail: 2000
-        });
+      if (t && !t.sending_frozen_at) {
+        const quota = await reserveMonthlyQuota(pool, t.id, 1);
+        if (quota.ok) {
+          const dispatchUid = crypto.randomUUID();
+          const subj = String(cfg.subject || 'Automated Message').replace(/\{\{email\}\}/g, run.contact_email);
+          const html = String(cfg.html || '<p>Hello!</p>').replace(/\{\{email\}\}/g, run.contact_email);
+          const text = String(cfg.text || '').replace(/\{\{email\}\}/g, run.contact_email);
+          const payload = buildAutomationDispatchPayload({
+            dispatchUid,
+            tenant: t,
+            contactEmail: run.contact_email,
+            cfg,
+            subject: subj,
+            html,
+            text
+          });
+          try {
+            await pool.query(
+              'INSERT INTO email_dispatches (dispatch_uid, tenant_id, mode, from_email, subject, recipient_count, status) VALUES (?,?,?,?,?,?,?)',
+              [dispatchUid, t.id, payload.mode, payload.fromEmail, subj, 1, 'queued']
+            );
+            await dispatchQueue.add('dispatch-email', payload, {
+              attempts: 3,
+              backoff: { type: 'exponential', delay: 2000 },
+              removeOnComplete: 1000,
+              removeOnFail: 2000
+            });
+          } catch (err) {
+            await refundMonthlyQuota(pool, t.id, 1);
+            throw err;
+          }
+        }
       }
     }
 

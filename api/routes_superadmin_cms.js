@@ -1,8 +1,18 @@
+import crypto from 'node:crypto';
 import { SettingsVault } from './lib/settings_vault.js';
 
-async function checkSuperAdmin(pool, req) {
+function timingSafeEqualString(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function checkSuperAdmin(_pool, req) {
   const secret = req.headers['x-admin-secret'];
-  if (secret && process.env.SAAS_ADMIN_SECRET && secret === process.env.SAAS_ADMIN_SECRET) {
+  const adminSecret = process.env.SAAS_ADMIN_SECRET;
+  if (secret && adminSecret && timingSafeEqualString(String(secret), adminSecret)) {
     return { ok: true, email: 'system-secret@sendemail.ai' };
   }
   if (!req.user?.email) return { ok: false };
@@ -11,10 +21,6 @@ async function checkSuperAdmin(pool, req) {
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
   if (allowList.includes(req.user.email.toLowerCase())) {
-    return { ok: true, email: req.user.email };
-  }
-  const [[firstUser]] = await pool.query('SELECT id FROM global_auth.users ORDER BY id ASC LIMIT 1');
-  if (Number(firstUser?.id) === Number(req.user.id)) {
     return { ok: true, email: req.user.email };
   }
   return { ok: false };
@@ -26,7 +32,8 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
   // 允許 session auth 或 x-admin-secret 通過驗證
   const requireSuperAdmin = async (req, res, next) => {
     const secret = req.headers['x-admin-secret'];
-    if (secret && process.env.SAAS_ADMIN_SECRET && secret === process.env.SAAS_ADMIN_SECRET) {
+    const adminSecret = process.env.SAAS_ADMIN_SECRET;
+    if (secret && adminSecret && timingSafeEqualString(String(secret), adminSecret)) {
       req.saActor = 'system-secret@sendemail.ai';
       return next();
     }

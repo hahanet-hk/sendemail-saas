@@ -4,11 +4,6 @@ import { useState, useEffect } from 'react';
 export default function OverviewAnalytics() {
   const [days, setDays] = useState(14);
   const [data, setData] = useState(null);
-  const [resetLogs, setResetLogs] = useState([]);
-
-  useEffect(() => {
-    fetch("/api/v1/billing/reset-logs").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && Array.isArray(d.logs)) setResetLogs(d.logs); }).catch(() => {});
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -33,7 +28,6 @@ export default function OverviewAnalytics() {
   };
 
   return (
-    <>
     <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16, marginBottom: 18 }}>
       <div style={{ ...card, marginBottom: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -118,41 +112,5 @@ export default function OverviewAnalytics() {
         )}
       </div>
     </div>
-    <div style={{ ...card, marginBottom: 18 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-        <div>
-          <h3 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>Monthly Billing Cycle Reset Audit Logs</h3>
-          <span style={{ fontSize: 12, color: "#64748b" }}>Automated UTC monthly quota resets protected by idempotent cycle locks</span>
-        </div>
-        <span style={{ fontSize: 11.5, padding: "3px 9px", borderRadius: 999, background: "#f0fdf4", color: "#15803d", fontWeight: 600 }}>Auto-Scheduler Active</span>
-      </div>
-      {resetLogs.length === 0 ? (
-        <p style={{ margin: 0, fontSize: 13, color: "#94a3b8" }}>No billing cycle reset records logged yet.</p>
-      ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid #e2e8f0", textAlign: "left", color: "#64748b", fontSize: 12 }}>
-                <th style={{ padding: "8px 6px" }}>Billing Cycle</th>
-                <th style={{ padding: "8px 6px" }}>Tenants Reset</th>
-                <th style={{ padding: "8px 6px" }}>Total Quota Cleared</th>
-                <th style={{ padding: "8px 6px" }}>Executed At</th>
-              </tr>
-            </thead>
-            <tbody>
-              {resetLogs.map((l) => (
-                <tr key={l.cycle_key} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                  <td style={{ padding: "8px 6px", fontWeight: 700, fontFamily: "monospace", color: "#0f172a" }}>{l.cycle_key}</td>
-                  <td style={{ padding: "8px 6px", color: "#334155" }}>{l.tenants_reset_count}</td>
-                  <td style={{ padding: "8px 6px", color: "#2563eb", fontWeight: 600 }}>{Number(l.total_quota_cleared || 0).toLocaleString()} emails</td>
-                  <td style={{ padding: "8px 6px", color: "#64748b" }}>{new Date(l.executed_at).toLocaleString()}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-    </>
   );
 }

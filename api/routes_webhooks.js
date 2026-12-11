@@ -1,51 +1,16 @@
 import crypto from "node:crypto";
 import { validateSafeWebhookUrl } from "./ssrf_guard.js";
+import {
+  dispatchTenantWebhooks,
+  deliverToEndpoint,
+  publicWebhookEndpoint,
+  claimIngestEvent
+} from "./domains/webhooks/index.js";
 
 const SUPPRESS_EVENTS = new Set(["hard_bounce", "complained", "unsubscribed"]);
 
-export async function dispatchTenantWebhooks(pool, tenantId, eventType, data) {
-  const [eps] = await pool.query(
-    "SELECT id, url, signing_secret, events FROM webhook_endpoints WHERE tenant_id=? AND is_active=1",
-    [tenantId]
-  );
-  const payloadObj = { id: `evt_${crypto.randomUUID()}`, type: eventType, created_at: new Date().toISOString(), data };
-  const bodyStr = JSON.stringify(payloadObj);
-  for (const ep of eps) {
-    const subs = typeof ep.events === "string" ? JSON.parse(ep.events || "[]") : (ep.events || []);
-    if (subs.length && !subs.includes("*") && !subs.includes(eventType)) continue;
-    const ts = Math.floor(Date.now() / 1000);
-    const sig = crypto.createHmac("sha256", ep.signing_secret).update(`${ts}.${bodyStr}`).digest("hex");
-    let status = 0, respText = "";
-    try {
-      const check = await validateSafeWebhookUrl(ep.url);
-      if (!check.ok) throw new Error(`Blocked by SSRF policy: ${check.error}`);
-
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 6000);
-      const r = await fetch(check.url, {
-        method: "POST",
-        redirect: "error",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": "SendEmail-Webhook/1.0",
-          "X-SendEmail-Event": eventType,
-          "X-SendEmail-Signature": `t=${ts},v1=${sig}`
-        },
-        body: bodyStr,
-        signal: ctrl.signal
-      });
-      clearTimeout(timer);
-      status = r.status;
-      respText = (await r.text()).slice(0, 500);
-    } catch (e) {
-      respText = String(e.message || e).slice(0, 500);
-    }
-    await pool.query(
-      "INSERT INTO webhook_deliveries (tenant_id, endpoint_id, event_type, recipient_email, payload, response_status, response_body) VALUES (?,?,?,?,?,?,?)",
-      [tenantId, ep.id, eventType, data.email || null, bodyStr, status, respText]
-    ).catch(() => {});
-  }
-}
+/** Re-export for billing_guard / quota and other callers — signature unchanged (+ optional 5th opts). */
+export { dispatchTenantWebhooks, deliverToEndpoint };
 
 export async function registerWebhookRoutes(app, pool, auth) {
   await pool.query(`CREATE TABLE IF NOT EXISTS webhook_endpoints (
@@ -77,7 +42,7 @@ export async function registerWebhookRoutes(app, pool, auth) {
       "SELECT id, url, signing_secret, events, is_active, created_at FROM webhook_endpoints WHERE tenant_id=? ORDER BY id DESC",
       [req.tenant.id]
     );
-    res.json({ webhooks: rows });
+    res.json({ webhooks: rows.map(publicWebhookEndpoint) });
   });
 
   app.post("/api/v1/webhooks", auth, async (req, res) => {
@@ -91,6 +56,7 @@ export async function registerWebhookRoutes(app, pool, auth) {
       "INSERT INTO webhook_endpoints (tenant_id, url, signing_secret, events) VALUES (?,?,?,?)",
       [req.tenant.id, check.url, secret, JSON.stringify(evList)]
     );
+    // One-time full secret on create only
     res.status(201).json({ id: ins.insertId, url: check.url, signing_secret: secret, events: evList, is_active: 1 });
   });
 
@@ -108,17 +74,40 @@ export async function registerWebhookRoutes(app, pool, auth) {
   });
 
   app.post("/api/v1/webhooks/:id/test", auth, async (req, res) => {
-    const [rows] = await pool.query("SELECT id FROM webhook_endpoints WHERE id=? AND tenant_id=?", [req.params.id, req.tenant.id]);
+    const [rows] = await pool.query(
+      "SELECT id, url, signing_secret, events, tenant_id FROM webhook_endpoints WHERE id=? AND tenant_id=?",
+      [req.params.id, req.tenant.id]
+    );
     if (!rows.length) return res.status(404).json({ error: "NOT_FOUND" });
-    await dispatchTenantWebhooks(pool, req.tenant.id, "test.ping", { message: "Hello from sendemail.ai webhook engine" });
+    // Single endpoint only — do not fan-out to all tenant webhooks
+    await deliverToEndpoint(pool, rows[0], "test.ping", {
+      message: "Hello from sendemail.ai webhook engine"
+    }, { tenantId: req.tenant.id, retry: false });
     res.json({ ok: true });
   });
 
   app.post("/api/v1/webhooks/ingest", auth, async (req, res) => {
     try {
-      const { event_type, email, dispatch_uid, reason } = req.body || {};
+      const { event_type, email, dispatch_uid, reason, event_id } = req.body || {};
       if (!event_type || !email) return res.status(400).json({ error: "MISSING_FIELDS" });
       const normEmail = String(email).trim().toLowerCase();
+
+      const claim = claimIngestEvent(req.tenant.id, {
+        event_id,
+        event_type,
+        email: normEmail,
+        dispatch_uid
+      });
+      if (claim.duplicate) {
+        return res.json({
+          ok: true,
+          duplicate: true,
+          event_type,
+          email: normEmail,
+          auto_suppressed: false
+        });
+      }
+
       let autoSuppressed = false;
       if (SUPPRESS_EVENTS.has(event_type)) {
         const rMap = { hard_bounce: "hard_bounce", complained: "complaint", unsubscribed: "unsubscribe" };
@@ -128,12 +117,15 @@ export async function registerWebhookRoutes(app, pool, auth) {
         );
         autoSuppressed = true;
       }
+
+      // Await first-attempt parallel delivery; failures schedule one fire-and-forget retry
       await dispatchTenantWebhooks(pool, req.tenant.id, event_type, {
         email: normEmail,
         dispatch_uid: dispatch_uid || null,
         reason: reason || event_type,
         auto_suppressed: autoSuppressed
       });
+
       res.json({ ok: true, event_type, email: normEmail, auto_suppressed: autoSuppressed });
     } catch (err) {
       res.status(500).json({ error: err.code || "INGEST_FAILED", message: err.sqlMessage || err.message });
