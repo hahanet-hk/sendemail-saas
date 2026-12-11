@@ -1,5 +1,10 @@
 # Phase 狀態（重構實作對照）
 
+> ⚠️ **淘汰預告（temporary）：** `docs/refactor/` 為短期審計／重構**過程檔**，非正式長期規範。  
+> 殘項已轉移至 `docs/ROADMAP_V4_2_PRODUCTION.md` →「Open follow-ups（post Phase 0–5 audit）」。  
+> 正式開發與 AI 強制規範見 `docs/ARCHITECTURE_CONTEXT.md`、`docs/API_REFERENCE.md`（及 `docs/openapi.yaml`）。  
+> **預定可整目錄刪除**；勿再往本目錄新增永久規範或契約。
+
 > 對照 `02-MASTER-PLAN.md`。僅依倉庫現況標記；未做項不標完成。  
 > 更新：Phase 5 文件／OpenAPI／`.env.example`／deploy（本輪）。
 

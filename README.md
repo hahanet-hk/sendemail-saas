@@ -11,14 +11,16 @@ Pre-verified email delivery engine with dual-stack SMTP routing, bounce/FBL circ
 - **Data Layer**: MariaDB & Redis
 
 ## 2. Quick Deployment
-1. Copy the sanitized environment template and fill in credentials:
+1. Copy the sanitized environment template and fill in **all** keys before starting services:
    ```bash
    cp .env.example .env
    ```
-2. Build and start all services:
+   Align every key from `.env.example` with the host `.env` — especially SSO (`SSO_HUB_SHARED_SECRET`), bounce (`BOUNCE_INGEST_SECRET`, `API_INTERNAL_URL`), Airwallex (`AIRWALLEX_WEBHOOK_SECRET` / vault settings), `SUPERADMIN_EMAILS`, and channel/DKIM crypto (`CHANNEL_CREDENTIALS_KEY`, `DKIM_PRIVATE_KEY_SECRET`, `SETTINGS_MASTER_KEY`). Missing keys can break auth, ingest, billing, or SuperAdmin gates.
+2. Build and start application services (recommended explicit list):
    ```bash
-   docker compose up -d --build
+   docker compose up -d --build sendemail-web sendemail-api sendemail-worker smtp-bounce-receiver
    ```
+   **Never** run `docker compose down -v` — it deletes volumes and data.
 
 ## 3. Operations & Beta Access Control
 - **Beta Invite Guard (`BETA_INVITE_CODE`)**: Set `BETA_INVITE_CODE` in `.env` to restrict public sign-ups to invited testers without affecting existing admin or user logins. Leave empty and run `docker compose up -d sendemail-api` to open public registration.
@@ -29,5 +31,9 @@ Pre-verified email delivery engine with dual-stack SMTP routing, bounce/FBL circ
   ```
 
 ## 4. Documentation Index
+- **[Architecture Context](docs/ARCHITECTURE_CONTEXT.md)**: Core platform design, invariants, and AI/engineer development rules.
+- **[API Reference](docs/API_REFERENCE.md)**: HTTP contracts and Breaking notes.
+- **[OpenAPI](docs/openapi.yaml)**: Machine-readable API schema.
+- **[Roadmap](docs/ROADMAP_V4_2_PRODUCTION.md)**: v4.2 production batches and open follow-ups.
 - **[Mail Infrastructure & Auth Handover](docs/MAIL_INFRA_HANDOVER.md)**: DNS/FCrDNS records, Postfix dual-stack configuration, Cloudflare Email Routing, cron jobs, and verification flows.
-- **[Architecture Context](docs/ARCHITECTURE_CONTEXT.md)**: Core platform design and service boundaries.
+- `docs/refactor/` holds short-lived audit process notes and will be retired; do not treat it as lasting norms.

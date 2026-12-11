@@ -118,3 +118,13 @@
   * 實作 `GET /api/v1/auth/sso/callback`，使用授權碼 `code` 向 Google / GitHub 換取真實用戶資料與 Email 驗證狀態。
 * **Nginx 反向代理與 SSL 配置：**
   * 配置 `www.sendemail.ai` 與 `app.sendemail.ai` 的 Nginx VirtualHost 反向代理至 `127.0.0.1:8095` 與 `127.0.0.1:8096`（含 Let's Encrypt HTTPS 憑證與安全標頭）。
+
+---
+
+## Open follow-ups（post Phase 0–5 audit）
+
+> 以下為 Phase 0–5 安全／Domain 重構審計後仍開放的後續項；**不**改寫上方 Batch 1–5 歷史敘事，亦**不**宣稱未完成 Batch 已落地。細節規範以 `docs/ARCHITECTURE_CONTEXT.md`、`docs/API_REFERENCE.md` 為準。
+
+1. **Schema migration 正式化：** Route／Worker 內的 `CREATE TABLE IF NOT EXISTS` 改走正式 migration 流程（對應 `docs/refactor/03-PHASE-STATUS.md` Phase 5 ⏳ 殘項）。
+2. **API／Worker 雙邊同步約定：** `api/domains/billing/quota.js` 與 `worker/lib/quota.js`，以及 DKIM／channel decrypt 邏輯，分容器各有一份；改額度或加解密時必須雙邊同步並補兩邊測試。
+3. **過程檔淘汰：** `docs/refactor/` 為短期審計過程檔；殘項以本節為準，正式規範見 Architecture Context／API Reference；目錄預定可整包刪除，勿再往該處加永久規範。
