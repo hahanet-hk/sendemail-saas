@@ -1,44 +1,100 @@
-import MarketingClient from '../MarketingClient';
-
-const API = 'http://sendemail-api:8096';
-async function fetchCms(slug, lang) {
-  const res = await fetch(`${API}/api/v1/public/cms?slug=${encodeURIComponent(slug)}&locale=${encodeURIComponent(lang)}`, { cache: 'no-store' });
-  return res.ok ? res.json() : { ok: true, locale: lang, default_currency: 'USD', locales: [], currencies: [], page: null };
-}
+import { draftMode } from 'next/headers';
+import { notFound } from 'next/navigation';
+import {
+  getPage,
+  getNavigation,
+  getSettings,
+  getCurrencies,
+  safeJsonLd,
+} from '../../../lib/cms';
+import MarketingShell from '../MarketingShell';
+import renderBlocks, { collectFaqSchemas } from '../blocks/renderBlocks';
 
 export async function generateMetadata({ params, searchParams }) {
-  const p = await params; const sp = await searchParams;
-  const slug = p?.slug?.[0] || 'home'; const lang = sp?.lang || 'en';
-  const data = await fetchCms(slug, lang);
+  const p = await params;
+  const sp = await searchParams;
+  const slug = p?.slug?.[0] || 'home';
+  const lang = sp?.lang || 'en';
+  const { isEnabled } = await draftMode();
+  const mode = isEnabled ? 'preview' : 'published';
+
+  let page = null;
+  let settings = { locales: ['en'] };
+  try {
+    [page, settings] = await Promise.all([getPage(slug, lang, mode), getSettings(mode)]);
+  } catch (err) {
+    console.error('[marketing] metadata fetch failed', err instanceof Error ? err.message : 'error');
+  }
+
   const path = slug === 'home' ? '/' : `/${slug}`;
-  const langs = Object.fromEntries((data.locales || []).map((l) => [l.locale_code, `https://www.sendemail.ai${path}?lang=${l.locale_code}`]));
+  const locales = settings?.locales || ['en'];
+  const languages = Object.fromEntries(
+    locales.map((code) => [code, `https://www.sendemail.ai${path}?lang=${code}`]),
+  );
+
   return {
-    title: data.page?.seo_title || 'SendEmail.ai',
-    description: data.page?.seo_description || 'Enterprise Email API & Automation',
-    alternates: { canonical: `https://www.sendemail.ai${path}`, languages: langs },
+    title: page?.seo_title || 'SendEmail.ai',
+    description: page?.seo_description || 'Enterprise Email API & Automation',
+    alternates: {
+      canonical: `https://www.sendemail.ai${path}${lang && lang !== 'en' ? `?lang=${lang}` : ''}`,
+      languages,
+    },
   };
 }
 
-/** Serialize JSON-LD so `</script>` / `<script` cannot break out of the script tag. */
-function safeJsonLd(value) {
-  return JSON.stringify(value)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
-
 export default async function MarketingPage({ params, searchParams }) {
-  const p = await params; const sp = await searchParams;
-  const slug = p?.slug?.[0] || 'home'; const lang = sp?.lang || 'en';
-  const data = await fetchCms(slug, lang);
-  const orgSchema = { '@context': 'https://schema.org', '@type': 'Organization', name: 'SendEmail.ai', url: 'https://www.sendemail.ai' };
-  const schemas = data.page?.schema_jsonld ? [orgSchema, data.page.schema_jsonld] : [orgSchema];
+  const p = await params;
+  const sp = await searchParams;
+  const slug = p?.slug?.[0] || 'home';
+  const lang = sp?.lang || 'en';
+  const { isEnabled } = await draftMode();
+  const mode = isEnabled ? 'preview' : 'published';
+
+  let page;
+  let navigation;
+  let settings;
+  let currencyPack;
+  try {
+    [page, navigation, settings, currencyPack] = await Promise.all([
+      getPage(slug, lang, mode),
+      getNavigation(lang, mode),
+      getSettings(mode),
+      getCurrencies(),
+    ]);
+  } catch (err) {
+    console.error('[marketing] page fetch failed', err instanceof Error ? err.message : 'error');
+    notFound();
+  }
+
+  if (!page) notFound();
+
+  const orgSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'SendEmail.ai',
+    url: 'https://www.sendemail.ai',
+  };
+  const schemas = [orgSchema];
+  if (page.schema_jsonld) schemas.push(page.schema_jsonld);
+  schemas.push(...collectFaqSchemas(page.blocks));
+
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(schemas) }} />
-      <MarketingClient initialData={data} currentSlug={slug} />
+      <div lang={lang}>
+        <MarketingShell
+          locale={lang}
+          locales={settings?.locales || ['en']}
+          currentSlug={slug}
+          navigation={navigation}
+          draftMode={isEnabled}
+        >
+          {renderBlocks(page.blocks, {
+            currencies: currencyPack?.currencies || [],
+            defaultCurrency: currencyPack?.default_currency || 'USD',
+          })}
+        </MarketingShell>
+      </div>
     </>
   );
 }

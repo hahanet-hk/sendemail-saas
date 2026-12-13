@@ -58,7 +58,7 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
     }
   }
 
-  // 1. 公開端點：官網讀取多語系文案、啟用幣別、SEO 與 Schema JSON-LD
+  // 1. 公開端點：啟用幣別等（官網正文已改讀 Directus；此端點仍供舊控制台 CMS 與幣別 API 使用）
   app.get('/api/v1/public/cms', async (req, res) => {
     try {
       const requestedLocale = String(req.query.locale || 'en').trim();

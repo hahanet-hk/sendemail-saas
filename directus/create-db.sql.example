@@ -1,0 +1,16 @@
+-- Create isolated CMS database for Directus (same MariaDB host as sendemail_saas).
+-- Run as MariaDB root. Does NOT touch sendemail_saas.
+--
+-- Example:
+--   ROOT_PW=$(docker exec global-mariadb printenv MYSQL_ROOT_PASSWORD)
+--   docker exec -i global-mariadb mysql -u root -p"$ROOT_PW" < directus/create-db.sql
+--
+-- Replace CHANGE_ME_DIRECTUS_DB_PASSWORD before running, or substitute via sed.
+
+CREATE DATABASE IF NOT EXISTS sendemail_cms
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
+CREATE USER IF NOT EXISTS 'sendemail_cms'@'%' IDENTIFIED BY 'CHANGE_ME_DIRECTUS_DB_PASSWORD';
+GRANT ALL PRIVILEGES ON sendemail_cms.* TO 'sendemail_cms'@'%';
+FLUSH PRIVILEGES;

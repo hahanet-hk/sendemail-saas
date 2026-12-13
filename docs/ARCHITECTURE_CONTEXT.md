@@ -10,9 +10,10 @@
 
 | 容器名稱 | 內部 / 綁定埠號 | 職責說明 |
 | :--- | :--- | :--- |
-| `sendemail-web` | `127.0.0.1:8095 -> 8095` | Next.js 前端應用（`web/`，容器內監聽 **8095** 非 3000） |
+| `sendemail-web` | `127.0.0.1:8095 -> 8095` | Next.js 前端應用（`web/`，容器內監聽 **8095** 非 3000）；`www` 官網 + `app` 控制台 |
 | `sendemail-api` | `127.0.0.1:8096 -> 8096` | Express REST API 服務（`api/`） |
 | `sendemail-worker` | 無對外埠號 | BullMQ 背景佇列與排程處理器（`worker/`） |
+| `sendemail-directus` | `127.0.0.1:8055 -> 8055` | 官網行銷 CMS（Directus）。**僅本機綁定**；員工用 SSH tunnel。資料庫 `sendemail_cms`；上傳 volume `sendemail_directus_uploads` |
 | `smtp-bounce-receiver` | 容器內網（優先 `2525`） | SMTP bounce 接收 → 呼叫 API ingest（`smtp-bounce/`） |
 | `sendemail-rspamd` | `11332-11334/tcp` | 郵件垃圾評分與 DKIM/ARC 檢測引擎（`rspamd/`） |
 | `global-mariadb` | `127.0.0.1:3307 -> 3306` | 共用外部 MariaDB（內網直連 `global-mariadb:3306`） |
@@ -20,11 +21,12 @@
 
 ### 維運與資料庫標準指令
 - **重建應用服務（標準清單）：**  
-  `cd /home/docker-apps/sendemail-saas && docker compose up -d --build sendemail-web sendemail-api sendemail-worker smtp-bounce-receiver`  
-  **嚴禁**執行 `docker compose down -v`（會刪 volume／資料）。
+  `cd /home/docker-apps/sendemail-saas && docker compose up -d --build sendemail-web sendemail-api sendemail-worker smtp-bounce-receiver sendemail-directus`  
+  **嚴禁**執行 `docker compose down -v`（會刪 volume／資料，含 `sendemail_directus_uploads`）。
 - **僅重建單一服務時：** 同上指令改為目標服務名（例如只 `--build sendemail-api`）；仍禁止 `down -v`。
 - **執行 MariaDB SQL：**  
-  `ROOT_PW=$(docker exec global-mariadb printenv MYSQL_ROOT_PASSWORD) && docker exec -i global-mariadb mysql -u root -p"$ROOT_PW" sendemail_saas`
+  `ROOT_PW=$(docker exec global-mariadb printenv MYSQL_ROOT_PASSWORD) && docker exec -i global-mariadb mysql -u root -p"$ROOT_PW" sendemail_saas`  
+  Directus 庫：同上改連 `sendemail_cms`（專用帳號見 `.env` 的 `DIRECTUS_DB_*`）。
 - **Port 25 避讓原則：** 宿主機 Port 25 可能已有 Postfix；`smtp-bounce-receiver` 優先監聽容器內網 Port `2525` 並透過 Postfix transport 轉發，避免埠號衝突。
 
 ---
@@ -32,6 +34,7 @@
 ## 2. 資料庫與認證架構約定
 1. **核心資料庫分離：**
    - `sendemail_saas`：業務主庫（既有表 + v4.2 相關 `system_settings` / `cms_locales` / `cms_pages_i18n` / `supported_currencies` 等）。
+   - `sendemail_cms`：Directus 官網 CMS 專用庫（同 MariaDB 主機）。**禁止**寫入租戶／計費表；Directus 不取代控制台。
    - `global_auth`：跨站統一帳號與 Session 庫（`global_auth.users`、`global_auth.sessions`、`global_auth.oauth_accounts`）。
 2. **`global_auth` 硬性欄位約束（防踩坑）：**
    - `global_auth.users` 寫入時**必須包含 `uuid`（`crypto.randomUUID()`）**與 `full_name`（無 `display_name` 欄位）。
@@ -91,6 +94,13 @@
 - **目錄結構：** 採用 App Router 扁平化分頁元件架構，所有功能分頁直接置於 `web/src/app/`（如 `page.js`、`authView.js`、`billingTab.js`、`domainsTab.js`、`automationsTab.js`、`opsRiskTab.js`），由主工作台 `web/src/app/page.js` 統一引入切換。
 - **程式碼拆分原則：** 新增大型管理介面（如 CMS / 金鑰設定）時建立獨立元件檔（如 `cmsAdminTab.js`），避免單次 Shell Heredoc 過長。
 - **權限 UI：** SuperAdmin／危險操作（Ban、spam-learn、webhook、Playground）須依 session／API 閘顯示，並對破壞性動作要求 confirm；預設偏向 sandbox。
+- **官網（www）內容：** 由 Directus 提供；Next 只經 `web/src/lib/cms/` 讀取。控制台 Tab **不要**改成 TypeScript；僅 CMS 讀取層與 `/api/revalidate`、`/api/preview`、`/api/draft/*` 進 `tsc`。
+- **官網內容不變式：**
+  1. **發布才清快取：** Directus Flow 僅在內容變成已發布時 `POST /api/revalidate`（`x-cms-revalidate-secret`）；草稿儲存不得清正式頁。
+  2. **欄位級英文 fallback：** 在 Next 讀取層（`resolveLocaleFallback`），不靠 Directus 查詢參數。
+  3. **雙權杖：** 訪客只用 `DIRECTUS_READ_TOKEN`（published）；Draft Mode 才用 `DIRECTUS_PREVIEW_TOKEN`。禁止 `NEXT_PUBLIC_*` 暴露 token。
+  4. **定價金額不進 Directus：** Directus 只排版；金額讀 `supported_currencies`（既有公開 API）。
+  5. 控制台、計費、金鑰庫、SSO、bounce **不搬**進 Directus。
 
 ---
 
@@ -134,6 +144,16 @@
 - `DKIM_PRIVATE_KEY_SECRET`（可選專用；否則同 channel 金鑰鏈；皆缺 → 建域等路徑 **503**）
 - `ALLOW_LEGACY_API_TOKEN`（`1`＝允許明文 `tenants.api_token`；**預設關**）
 - `SSRF_ALLOW_HTTP`（`1`＝允許 http webhook 目標；**預設關＝https-only**）
+
+### Directus 官網 CMS
+- `DIRECTUS_KEY`、`DIRECTUS_SECRET`、`DIRECTUS_ADMIN_EMAIL`、`DIRECTUS_ADMIN_PASSWORD`（bootstrap；上線後改密）
+- `DIRECTUS_PUBLIC_URL`（例如 `http://127.0.0.1:8055`）
+- `DIRECTUS_DB_DATABASE`（`sendemail_cms`）、`DIRECTUS_DB_USER`、`DIRECTUS_DB_PASSWORD`
+- `DIRECTUS_URL`（容器內網，例如 `http://sendemail-directus:8055`）
+- `DIRECTUS_READ_TOKEN`、`DIRECTUS_PREVIEW_TOKEN`（靜態權杖；只留伺服器）
+- `CMS_REVALIDATE_SECRET`（Flow → `/api/revalidate`）、`CMS_PREVIEW_SECRET`（Live Preview query）
+
+設定細節與 bootstrap：`directus/README.md`。導入紀錄：`docs/DIRECTUS_MARKETING_PLAN.md`。
 
 ---
 

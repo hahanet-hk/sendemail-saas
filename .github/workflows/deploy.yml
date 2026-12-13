@@ -58,7 +58,8 @@ jobs:
           export GIT_SSH_COMMAND='ssh -i /root/.ssh/sendemail-ai-pull -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
           cd /home/docker-apps/sendemail-saas
           git -c safe.directory=/home/docker-apps/sendemail-saas pull --ff-only origin main
-          # Rebuild app services + bounce receiver (Phase 0 secret). Never use: docker compose down -v
-          docker compose up -d --build sendemail-web sendemail-api sendemail-worker smtp-bounce-receiver
+          # Rebuild app services + Directus + bounce receiver. Never use: docker compose down -v
+          # (down -v would delete sendemail_directus_uploads and other volumes.)
+          docker compose up -d --build sendemail-web sendemail-api sendemail-worker smtp-bounce-receiver sendemail-directus
           echo DEPLOYED
           REMOTE

@@ -3,6 +3,13 @@ services:
     build: ./web
     container_name: sendemail-web
     restart: unless-stopped
+    environment:
+      DIRECTUS_URL: ${DIRECTUS_URL}
+      DIRECTUS_READ_TOKEN: ${DIRECTUS_READ_TOKEN}
+      DIRECTUS_PREVIEW_TOKEN: ${DIRECTUS_PREVIEW_TOKEN}
+      CMS_REVALIDATE_SECRET: ${CMS_REVALIDATE_SECRET}
+      CMS_PREVIEW_SECRET: ${CMS_PREVIEW_SECRET}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://sendemail-api:8096}
     ports:
       - "127.0.0.1:8095:8095"
     networks:
@@ -47,6 +54,39 @@ services:
       - "127.0.0.1:2525:2525"
     networks:
       - global-net
+
+  # Marketing CMS — admin UI bound to localhost only (SSH tunnel). Never expose publicly.
+  # Uploads live in named volume sendemail_directus_uploads. Never: docker compose down -v
+  sendemail-directus:
+    image: directus/directus:11.3.5
+    container_name: sendemail-directus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8055:8055"
+    volumes:
+      - sendemail_directus_uploads:/directus/uploads
+      - ./directus/snapshot.yaml:/directus/snapshot.yaml:ro
+      - ./directus/seed.json:/directus/seed.json:ro
+    environment:
+      KEY: ${DIRECTUS_KEY}
+      SECRET: ${DIRECTUS_SECRET}
+      ADMIN_EMAIL: ${DIRECTUS_ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${DIRECTUS_ADMIN_PASSWORD}
+      PUBLIC_URL: ${DIRECTUS_PUBLIC_URL}
+      DB_CLIENT: mysql
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_DATABASE: ${DIRECTUS_DB_DATABASE}
+      DB_USER: ${DIRECTUS_DB_USER}
+      DB_PASSWORD: ${DIRECTUS_DB_PASSWORD}
+      WEBSOCKETS_ENABLED: "false"
+      CORS_ENABLED: "true"
+      CORS_ORIGIN: "false"
+    networks:
+      - global-net
+
+volumes:
+  sendemail_directus_uploads:
 
 networks:
   global-net:

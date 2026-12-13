@@ -1,38 +1,48 @@
 import { NextResponse } from 'next/server';
 
-const MARKETING_PATHS = new Set(['/', '/pricing', '/features', '/security', '/docs']);
+/** Paths on www that belong to the console — redirect to app host. */
+const APP_REDIRECT_PREFIXES = ['/login', '/register', '/reset-password'];
+
+function isReservedPath(pathname) {
+  return (
+    pathname.startsWith('/_next') ||
+    pathname.startsWith('/api') ||
+    pathname.startsWith('/t/') ||
+    pathname.startsWith('/dns-share') ||
+    pathname.startsWith('/marketing') ||
+    pathname === '/sitemap.xml' ||
+    pathname === '/robots.txt'
+  );
+}
+
+function isAppRedirectPath(pathname) {
+  return APP_REDIRECT_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
 
 export function middleware(request) {
   const { pathname } = request.nextUrl;
   const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host') || '';
   const host = rawHost.split(':')[0].toLowerCase();
 
-  // 放行靜態資源、API、SEO 端點與內部 marketing 路徑
-  if (
-    pathname.startsWith('/_next') ||
-    pathname.startsWith('/api') ||
-    pathname.startsWith('/t/') ||
-    pathname.startsWith('/dns-share') ||
-    pathname === '/sitemap.xml' ||
-    pathname === '/robots.txt'
-  ) {
+  if (isReservedPath(pathname)) {
     return NextResponse.next();
   }
 
-  // 1. www.sendemail.ai 或 sendemail.ai 導向公開商業官網路由
+  // 1. www / apex → marketing (any non-console path, including new Directus slugs)
   if (host === 'www.sendemail.ai' || host === 'sendemail.ai') {
-    if (pathname === '/login' || pathname === '/register') {
+    if (isAppRedirectPath(pathname)) {
       const appUrl = new URL(pathname, 'https://app.sendemail.ai');
       return NextResponse.redirect(appUrl);
     }
-    if (MARKETING_PATHS.has(pathname)) {
-      const url = request.nextUrl.clone();
-      url.pathname = pathname === '/' ? '/marketing' : `/marketing${pathname}`;
-      return NextResponse.rewrite(url);
-    }
+    const url = request.nextUrl.clone();
+    url.pathname = pathname === '/' ? '/marketing' : `/marketing${pathname}`;
+    return NextResponse.rewrite(url);
   }
 
-  // 2. app.sendemail.ai 導向開發者控制台（若訪問 /marketing 則導回 /）
+  // Local www-style proxy hosts (optional): treat bare 127.0.0.1:8094 as marketing in local-proxy setups
+  // is handled outside this repo; 8095 direct access keeps console at / and marketing at /marketing.
+
+  // 2. app host must never expose marketing shell
   if (host === 'app.sendemail.ai' && pathname.startsWith('/marketing')) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
