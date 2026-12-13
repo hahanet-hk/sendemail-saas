@@ -48,7 +48,27 @@ docker compose exec sendemail-directus npx directus schema snapshot /directus/up
 
 Committed `snapshot.yaml` documents the intended model for review; `bootstrap.mjs` is the supported first-boot path when the CLI snapshot has not been re-exported from a live instance yet.
 
-## 4. Roles and static tokens (manual in admin UI)
+## 4. Roles, static tokens, and Flow (scripted)
+
+After bootstrap:
+
+```bash
+export DIRECTUS_URL=http://127.0.0.1:8055
+export DIRECTUS_ADMIN_EMAIL=...
+export DIRECTUS_ADMIN_PASSWORD=...
+# Do not export DIRECTUS_URL into the shell when running docker compose later —
+# compose prefers process env over `.env` and would break in-container Directus URL.
+node directus/provision-tokens.mjs
+docker compose up -d sendemail-web   # pick up tokens; no rebuild required for token-only changes
+```
+
+This creates **Public Reader** / **Preview Reader** policies (published-only vs draft+published), writes `DIRECTUS_READ_TOKEN` / `DIRECTUS_PREVIEW_TOKEN` into `.env`, and attaches a pages→`/api/revalidate` Flow.
+
+**Still tighten in admin:** Flow condition so only `status = published` fires (draft saves must not clear live cache). Grant Editor collection permissions if editors will use the app UI.
+
+### Roles (reference)
+
+## 4b. Roles and static tokens (manual fallback)
 
 ### Roles
 

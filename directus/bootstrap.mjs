@@ -54,26 +54,42 @@ async function login() {
   return data.data.access_token;
 }
 
-async function ensureCollection(token, collection, meta = {}) {
+async function ensureCollection(token, collection, meta = {}, fields = null) {
   try {
     await req('GET', `/collections/${collection}`, { token });
     return false;
   } catch (e) {
     if (e.status !== 403 && e.status !== 404) throw e;
   }
-  await req('POST', '/collections', {
-    token,
-    body: {
-      collection,
-      meta: {
-        accountability: 'all',
-        ...meta,
-      },
-      schema: {},
+  const body = {
+    collection,
+    meta: {
+      accountability: 'all',
+      ...meta,
     },
-  });
+    schema: {},
+  };
+  // Include primary-key fields at create time so Directus does not auto-add integer `id`.
+  if (Array.isArray(fields) && fields.length) {
+    body.fields = fields;
+  }
+  await req('POST', '/collections', { token, body });
   return true;
 }
+
+const UUID_PK = {
+  field: 'id',
+  type: 'uuid',
+  meta: { hidden: true, readonly: true, interface: 'input', special: ['uuid'] },
+  schema: { is_primary_key: true, length: 36, has_auto_increment: false },
+};
+
+const INT_PK = {
+  field: 'id',
+  type: 'integer',
+  meta: { hidden: true },
+  schema: { is_primary_key: true, has_auto_increment: true },
+};
 
 async function ensureField(token, collection, field, partial) {
   try {
@@ -82,11 +98,18 @@ async function ensureField(token, collection, field, partial) {
   } catch (e) {
     if (e.status !== 403 && e.status !== 404) throw e;
   }
-  await req('POST', `/fields/${collection}`, {
-    token,
-    body: { field, ...partial },
-  });
-  return true;
+  try {
+    await req('POST', `/fields/${collection}`, {
+      token,
+      body: { field, ...partial },
+    });
+    return true;
+  } catch (e) {
+    // Idempotent re-runs / race after create-with-fields
+    if (e.status === 400 || e.status === 409) return false;
+    if (String(e.message || '').includes('Multiple primary key')) return false;
+    throw e;
+  }
 }
 
 async function ensureRelation(token, relation) {
@@ -155,26 +178,19 @@ async function createBlockFamily(token, def) {
   const { collection, fields } = def;
   const translations = `${collection}_translations`;
 
-  await ensureCollection(token, collection, {
-    icon: 'view_module',
-    display_template: '{{id}}',
-    hidden: false,
-  });
-  await ensureField(token, collection, 'id', {
-    type: 'uuid',
-    meta: { hidden: true, readonly: true, interface: 'input', special: ['uuid'] },
-    schema: { is_primary_key: true, length: 36, has_auto_increment: false },
-  });
+  await ensureCollection(
+    token,
+    collection,
+    { icon: 'view_module', display_template: '{{id}}', hidden: false },
+    [UUID_PK],
+  );
 
-  await ensureCollection(token, translations, {
-    icon: 'translate',
-    hidden: true,
-  });
-  await ensureField(token, translations, 'id', {
-    type: 'uuid',
-    meta: { hidden: true, readonly: true, interface: 'input', special: ['uuid'] },
-    schema: { is_primary_key: true, length: 36, has_auto_increment: false },
-  });
+  await ensureCollection(
+    token,
+    translations,
+    { icon: 'translate', hidden: true },
+    [UUID_PK],
+  );
   await ensureField(token, translations, `${collection}_id`, {
     type: 'uuid',
     meta: { interface: 'select-dropdown-m2o', special: ['m2o'] },
@@ -215,16 +231,20 @@ async function createBlockFamily(token, def) {
 }
 
 async function buildSchema(token) {
-  // languages
-  await ensureCollection(token, 'languages', {
-    icon: 'translate',
-    singleton: false,
-  });
-  await ensureField(token, 'languages', 'code', {
-    type: 'string',
-    meta: { interface: 'input', required: true },
-    schema: { is_primary_key: true, length: 16 },
-  });
+  // languages — string PK must be declared at collection create time
+  await ensureCollection(
+    token,
+    'languages',
+    { icon: 'translate', singleton: false },
+    [
+      {
+        field: 'code',
+        type: 'string',
+        meta: { interface: 'input', required: true },
+        schema: { is_primary_key: true, length: 16 },
+      },
+    ],
+  );
   await ensureField(token, 'languages', 'name', {
     type: 'string',
     meta: { interface: 'input', required: true },
@@ -237,18 +257,18 @@ async function buildSchema(token) {
   });
 
   // pages
-  await ensureCollection(token, 'pages', {
-    icon: 'article',
-    display_template: '{{slug}}',
-    archive_field: 'status',
-    archive_value: 'archived',
-    unarchive_value: 'draft',
-  });
-  await ensureField(token, 'pages', 'id', {
-    type: 'uuid',
-    meta: { hidden: true, readonly: true, interface: 'input', special: ['uuid'] },
-    schema: { is_primary_key: true, length: 36 },
-  });
+  await ensureCollection(
+    token,
+    'pages',
+    {
+      icon: 'article',
+      display_template: '{{slug}}',
+      archive_field: 'status',
+      archive_value: 'archived',
+      unarchive_value: 'draft',
+    },
+    [UUID_PK],
+  );
   await ensureField(token, 'pages', 'status', {
     type: 'string',
     meta: {
@@ -280,12 +300,7 @@ async function buildSchema(token) {
   });
 
   // pages_translations (SEO only; blocks hang off pages via M2A)
-  await ensureCollection(token, 'pages_translations', { icon: 'translate', hidden: true });
-  await ensureField(token, 'pages_translations', 'id', {
-    type: 'uuid',
-    meta: { hidden: true, readonly: true, interface: 'input', special: ['uuid'] },
-    schema: { is_primary_key: true, length: 36 },
-  });
+  await ensureCollection(token, 'pages_translations', { icon: 'translate', hidden: true }, [UUID_PK]);
   await ensureField(token, 'pages_translations', 'pages_id', {
     type: 'uuid',
     meta: { interface: 'select-dropdown-m2o', special: ['m2o'] },
@@ -351,12 +366,7 @@ async function buildSchema(token) {
   }
 
   // pages_blocks M2A junction
-  await ensureCollection(token, 'pages_blocks', { icon: 'import_export', hidden: true });
-  await ensureField(token, 'pages_blocks', 'id', {
-    type: 'integer',
-    meta: { hidden: true },
-    schema: { is_primary_key: true, has_auto_increment: true },
-  });
+  await ensureCollection(token, 'pages_blocks', { icon: 'import_export', hidden: true }, [INT_PK]);
   await ensureField(token, 'pages_blocks', 'pages_id', {
     type: 'uuid',
     meta: { hidden: true },
@@ -395,27 +405,27 @@ async function buildSchema(token) {
       one_field: 'blocks',
       junction_field: 'item',
       one_allowed_collections: BLOCK_DEFS.map((b) => b.collection),
+      one_collection_field: 'collection',
       sort_field: 'sort',
     },
     schema: { on_delete: 'CASCADE' },
   });
+  // Polymorphic M2A side (item + collection)
+  await ensureRelation(token, {
+    collection: 'pages_blocks',
+    field: 'item',
+    related_collection: null,
+    meta: {
+      one_allowed_collections: BLOCK_DEFS.map((b) => b.collection),
+      one_collection_field: 'collection',
+      junction_field: 'pages_id',
+    },
+    schema: null,
+  });
 
   // navigation singleton
-  await ensureCollection(token, 'navigation', {
-    icon: 'menu',
-    singleton: true,
-  });
-  await ensureField(token, 'navigation', 'id', {
-    type: 'integer',
-    meta: { hidden: true },
-    schema: { is_primary_key: true, has_auto_increment: true },
-  });
-  await ensureCollection(token, 'navigation_translations', { icon: 'translate', hidden: true });
-  await ensureField(token, 'navigation_translations', 'id', {
-    type: 'uuid',
-    meta: { hidden: true, readonly: true, interface: 'input', special: ['uuid'] },
-    schema: { is_primary_key: true, length: 36 },
-  });
+  await ensureCollection(token, 'navigation', { icon: 'menu', singleton: true }, [INT_PK]);
+  await ensureCollection(token, 'navigation_translations', { icon: 'translate', hidden: true }, [UUID_PK]);
   await ensureField(token, 'navigation_translations', 'navigation_id', {
     type: 'integer',
     meta: { special: ['m2o'] },
@@ -461,15 +471,7 @@ async function buildSchema(token) {
   });
 
   // site_settings singleton
-  await ensureCollection(token, 'site_settings', {
-    icon: 'settings',
-    singleton: true,
-  });
-  await ensureField(token, 'site_settings', 'id', {
-    type: 'integer',
-    meta: { hidden: true },
-    schema: { is_primary_key: true, has_auto_increment: true },
-  });
+  await ensureCollection(token, 'site_settings', { icon: 'settings', singleton: true }, [INT_PK]);
   await ensureField(token, 'site_settings', 'default_locale', {
     type: 'string',
     meta: { interface: 'input', note: 'Fallback locale code (en).' },
@@ -492,54 +494,38 @@ async function buildSchema(token) {
   });
 }
 
-async function upsertItem(token, collection, filterQuery, payload) {
+async function upsertItem(token, collection, filterQuery, payload, { pk = 'id' } = {}) {
   const q = new URLSearchParams({
-    'filter': JSON.stringify(filterQuery),
+    filter: JSON.stringify(filterQuery),
     limit: '1',
-    fields: 'id',
+    fields: pk,
   });
   const existing = await req('GET', `/items/${collection}?${q}`, { token });
-  const id = existing?.data?.[0]?.id;
-  if (id != null) {
-    await req('PATCH', `/items/${collection}/${id}`, { token, body: payload });
-    return id;
+  const key = existing?.data?.[0]?.[pk];
+  if (key != null) {
+    await req('PATCH', `/items/${collection}/${encodeURIComponent(key)}`, { token, body: payload });
+    return key;
   }
   const created = await req('POST', `/items/${collection}`, { token, body: payload });
-  return created.data.id;
+  return created.data?.[pk] ?? created.data?.id;
 }
 
 async function seed(token) {
   const seed = JSON.parse(readFileSync(SEED_PATH, 'utf8'));
 
   for (const lang of seed.languages) {
-    await upsertItem(token, 'languages', { code: { _eq: lang.code } }, lang);
+    await upsertItem(token, 'languages', { code: { _eq: lang.code } }, lang, { pk: 'code' });
   }
 
-  // site_settings singleton — create if empty
-  const settingsList = await req('GET', '/items/site_settings?limit=1', { token });
-  if (!settingsList?.data?.length) {
-    await req('POST', '/items/site_settings', { token, body: seed.site_settings });
-  } else {
-    await req('PATCH', '/items/site_settings', { token, body: seed.site_settings });
-  }
+  // Singletons: ensure row exists (GET materializes), then PATCH object body.
+  await req('GET', '/items/site_settings', { token });
+  await req('PATCH', '/items/site_settings', { token, body: seed.site_settings });
 
-  // navigation singleton
-  const navList = await req('GET', '/items/navigation?limit=1&fields=id', { token });
-  let navId = navList?.data?.[0]?.id;
-  if (navId == null) {
-    const created = await req('POST', '/items/navigation', {
-      token,
-      body: {
-        translations: seed.navigation.translations,
-      },
-    });
-    navId = created.data.id;
-  } else {
-    await req('PATCH', `/items/navigation/${navId}`, {
-      token,
-      body: { translations: seed.navigation.translations },
-    });
-  }
+  await req('GET', '/items/navigation', { token });
+  await req('PATCH', '/items/navigation', {
+    token,
+    body: { translations: seed.navigation.translations },
+  });
 
   for (const page of seed.pages) {
     const blocks = [];
@@ -551,7 +537,8 @@ async function seed(token) {
         })),
       };
       const hero = await req('POST', '/items/block_hero', { token, body: heroBody });
-      blocks.push({ collection: 'block_hero', item: { id: hero.data.id } });
+      // M2A `item` must be the related UUID string (not `{ id }`).
+      blocks.push({ collection: 'block_hero', item: hero.data.id });
     }
     if (page.pricing) {
       const pricingBody = {
@@ -561,7 +548,7 @@ async function seed(token) {
         })),
       };
       const pricing = await req('POST', '/items/block_pricing', { token, body: pricingBody });
-      blocks.push({ collection: 'block_pricing', item: { id: pricing.data.id } });
+      blocks.push({ collection: 'block_pricing', item: pricing.data.id });
     }
 
     const seoTranslations = Object.entries(page.seo || {}).map(([code, fields]) => ({

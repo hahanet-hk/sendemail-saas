@@ -8,17 +8,21 @@
     "skipLibCheck": true,
     "noEmit": true,
     "esModuleInterop": true,
-    "allowJs": false,
+    "allowJs": true,
+    "checkJs": false,
     "isolatedModules": true,
     "resolveJsonModule": true,
     "jsx": "preserve",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
     "types": ["node"]
   },
   "include": [
     "src/lib/cms/**/*.ts",
     "src/app/api/revalidate/**/*.ts",
     "src/app/api/preview/**/*.ts",
-    "src/app/api/draft/**/*.ts"
+    "src/app/api/draft/**/*.ts",
+    ".next/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }
