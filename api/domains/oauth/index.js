@@ -8,6 +8,21 @@ export {
   mintClientSecret,
 } from './clients.js';
 export { issueAuthorizationCode, consumeAuthorizationCode } from './codes.js';
+export {
+  validatePasswordChange,
+  validateRegisterFields,
+  validateForgotEmail,
+  isAccountReturnAllowed,
+  ACCOUNT_RETURN_PATHS,
+  MIN_PASSWORD_LENGTH,
+} from './account_flow.js';
+export {
+  GA_COOKIE,
+  loadGatewayUser,
+  setGatewaySessionCookie,
+  clearGatewaySessionCookie,
+  clearGatewaySession,
+} from './gateway_session.js';
 
 export const AUTH_ISSUER_DEFAULT = 'https://auth.sendemail.ai';
 

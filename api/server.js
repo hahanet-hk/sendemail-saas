@@ -8,6 +8,7 @@ import { registerBounceRoutes, registerBounceGuard } from "./routes_bounces.js";
 import { registerPreflightRoutes } from "./routes_preflight.js";
 import { registerSpamRoutes } from "./routes_spam.js";
 import { registerOauthGatewayRoutes } from "./routes_oauth_gateway.js";
+import { registerOauthAccountRoutes } from "./routes_oauth_account.js";
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -79,6 +80,7 @@ app.use("/api/v1/send", limiter({ bucket: "dispatch", max: 120, windowMs: 60000,
 app.use("/api/v1/verify", limiter({ bucket: "dispatch", max: 120, windowMs: 60000, failMode: "closed" }));
 app.use("/api/v1", limiter({ bucket: "global", max: 600, windowMs: 60000, failMode: "open" }));
 registerOauthGatewayRoutes(app, pool, redisConnection);
+registerOauthAccountRoutes(app, pool, redisConnection, dispatchQueue);
 registerAuthSecurityRoutes(app, pool, authenticateTenant, redisConnection, dispatchQueue);
 registerAuthRoutes(app, pool, authenticateTenant);
 registerDomainRoutes(app, pool, authenticateTenant);

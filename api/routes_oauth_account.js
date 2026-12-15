@@ -1,0 +1,499 @@
+import Redis from 'ioredis';
+import express from 'express';
+import { hashPassword, verifyPassword, sha256 } from './auth.js';
+import { insertSession } from './domains/auth/session.js';
+import { registerAccount } from './domains/auth/register.js';
+import { issueAuthToken, sendDogfoodEmail } from './lib/dogfood_mailer.js';
+import {
+  authIssuer,
+  loadActiveClient,
+  loadGatewayUser,
+  setGatewaySessionCookie,
+  isAccountReturnAllowed,
+  validatePasswordChange,
+  validateRegisterFields,
+  validateForgotEmail,
+  MIN_PASSWORD_LENGTH,
+} from './domains/oauth/index.js';
+import {
+  changePasswordForm,
+  forgotForm,
+  resetForm,
+  registerForm,
+  accountShell,
+} from './domains/oauth/account_pages.js';
+import { escapeHtml } from './domains/oauth/html.js';
+
+const urlencoded = express.urlencoded({ extended: false });
+
+function clientIp(req) {
+  return String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1')
+    .split(',')[0]
+    .trim();
+}
+
+function queryReturnTo(req) {
+  return String(req.query.return_to || req.body?.return_to || '').trim();
+}
+
+function queryClientId(req) {
+  return String(req.query.client_id || req.body?.client_id || '').trim();
+}
+
+/**
+ * Resolve optional return_to against OAuth client whitelist (open-redirect safe).
+ */
+async function resolveReturnTo(pool, req) {
+  const clientId = queryClientId(req);
+  const returnTo = queryReturnTo(req);
+  if (!clientId || !returnTo) return { client: null, returnTo: '' };
+  const client = await loadActiveClient(pool, clientId);
+  if (!client || !isAccountReturnAllowed(client, returnTo)) {
+    return { client, returnTo: '', invalid: Boolean(returnTo) };
+  }
+  return { client, returnTo };
+}
+
+function successPage({ title, message, returnTo }) {
+  const link = returnTo
+    ? `<p class="hint"><a href="${escapeHtml(returnTo)}">返回應用程式</a></p>`
+    : '';
+  return accountShell({
+    title,
+    brand: 'SendEmail Auth',
+    sub: title,
+    body: `<p class="ok" role="status">${escapeHtml(message)}</p>${link}`,
+  });
+}
+
+/**
+ * Account pages on the auth gateway: change password, forgot, reset, register.
+ * Front-channel only (browser + ga_session). Passwords → global_auth.users.
+ */
+export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQueue) {
+  const redis = new Redis({ ...redisConnection, maxRetriesPerRequest: 2, enableOfflineQueue: false });
+  redis.on('error', () => {});
+
+  const hit = async (key, max, sec) => {
+    try {
+      const n = await redis.incr(key);
+      if (n === 1) await redis.expire(key, sec);
+      return n <= max;
+    } catch {
+      // Fail closed for password endpoints
+      return false;
+    }
+  };
+
+  // ——— Change password ———
+  app.get('/oauth/account/password', async (req, res) => {
+    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    if (invalid) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '參數無效',
+          brand: 'SendEmail Auth',
+          sub: 'return_to 未白名單',
+          body: '<p class="err">return_to 必須與 OAuth redirect 同 origin，且路徑為 /、/auth/login 或 /auth/start。</p>',
+        })
+      );
+    }
+    const user = await loadGatewayUser(pool, req);
+    const actionQ = new URLSearchParams();
+    if (req.query.client_id) actionQ.set('client_id', String(req.query.client_id));
+    if (returnTo) actionQ.set('return_to', returnTo);
+    const action = `/oauth/account/password${actionQ.toString() ? `?${actionQ}` : ''}`;
+    if (user) {
+      return res.type('html').send(
+        changePasswordForm({
+          action,
+          email: user.email || '',
+          returnTo,
+          requireEmail: false,
+        })
+      );
+    }
+    return res.type('html').send(
+      changePasswordForm({
+        action,
+        email: '',
+        returnTo,
+        requireEmail: true,
+      })
+    );
+  });
+
+  app.post('/oauth/account/password', urlencoded, async (req, res) => {
+    const ip = clientIp(req);
+    if (!(await hit(`oauth:pwchange:ip:${ip}`, 8, 900))) {
+      return res.status(429).type('html').send(
+        changePasswordForm({
+          action: '/oauth/account/password',
+          requireEmail: true,
+          error: '嘗試次數過多，請稍後再試',
+        })
+      );
+    }
+
+    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    if (invalid) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '參數無效',
+          brand: 'SendEmail Auth',
+          sub: 'return_to 未白名單',
+          body: '<p class="err">return_to 未白名單。</p>',
+        })
+      );
+    }
+
+    const body = req.body || {};
+    const email = String(body.email || '')
+      .trim()
+      .toLowerCase();
+    const currentPassword = String(body.current_password || '');
+    const newPassword = String(body.new_password || '');
+    const confirmPassword = String(body.confirm_password || '');
+
+    let user = await loadGatewayUser(pool, req);
+    if (!user) {
+      if (!email) {
+        return res.status(401).type('html').send(
+          changePasswordForm({
+            action: '/oauth/account/password',
+            returnTo,
+            requireEmail: true,
+            error: '請先登入或提供 Email 與目前密碼',
+          })
+        );
+      }
+      const [rows] = await pool.query(
+        `SELECT id, uuid, email, password_hash, full_name, status
+         FROM global_auth.users WHERE email = ? LIMIT 1`,
+        [email]
+      );
+      if (!rows.length || rows[0].status !== 'active') {
+        return res.status(401).type('html').send(
+          changePasswordForm({
+            action: '/oauth/account/password',
+            email,
+            returnTo,
+            requireEmail: true,
+            error: 'Email 或目前密碼錯誤',
+          })
+        );
+      }
+      user = rows[0];
+    }
+
+    if (!(await hit(`oauth:pwchange:user:${user.id}`, 5, 900))) {
+      return res.status(429).type('html').send(
+        changePasswordForm({
+          action: '/oauth/account/password',
+          email: user.email || email,
+          returnTo,
+          requireEmail: !user.email,
+          error: '此帳戶嘗試次數過多，請稍後再試',
+        })
+      );
+    }
+
+    const hasExistingHash = Boolean(user.password_hash);
+    const validated = validatePasswordChange({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+      hasExistingHash,
+    });
+    if (!validated.ok) {
+      return res.status(400).type('html').send(
+        changePasswordForm({
+          action: '/oauth/account/password',
+          email: user.email || email,
+          returnTo,
+          requireEmail: !(await loadGatewayUser(pool, req)),
+          error: validated.error,
+        })
+      );
+    }
+
+    if (hasExistingHash && !verifyPassword(currentPassword, user.password_hash)) {
+      return res.status(401).type('html').send(
+        changePasswordForm({
+          action: '/oauth/account/password',
+          email: user.email || email,
+          returnTo,
+          requireEmail: !(await loadGatewayUser(pool, req)),
+          error: '目前密碼不正確',
+        })
+      );
+    }
+
+    await pool.query('UPDATE global_auth.users SET password_hash=? WHERE id=?', [
+      hashPassword(newPassword),
+      user.id,
+    ]);
+    // Drop other gateway sessions for this user; keep/reissue current browser session
+    await pool.query('DELETE FROM global_auth.sessions WHERE user_id = ?', [user.id]).catch(() => {});
+    const sessionToken = await insertSession(pool, user.id, req);
+    setGatewaySessionCookie(res, sessionToken);
+
+    if (returnTo) {
+      return res.redirect(302, returnTo);
+    }
+    return res.type('html').send(
+      successPage({
+        title: '密碼已更新',
+        message: '密碼已更新。其他裝置上的閘道工作階段已失效。',
+        returnTo: '',
+      })
+    );
+  });
+
+  // ——— Forgot password ———
+  app.get('/oauth/forgot', async (req, res) => {
+    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    if (invalid) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '參數無效',
+          brand: 'SendEmail Auth',
+          sub: 'return_to 未白名單',
+          body: '<p class="err">return_to 未白名單。</p>',
+        })
+      );
+    }
+    const actionQ = new URLSearchParams();
+    if (req.query.client_id) actionQ.set('client_id', String(req.query.client_id));
+    if (returnTo) actionQ.set('return_to', returnTo);
+    const action = `/oauth/forgot${actionQ.toString() ? `?${actionQ}` : ''}`;
+    return res.type('html').send(forgotForm({ action, returnTo }));
+  });
+
+  app.post('/oauth/forgot', urlencoded, async (req, res) => {
+    const ip = clientIp(req);
+    if (!(await hit(`oauth:forgot:ip:${ip}`, 5, 3600))) {
+      return res.status(429).type('html').send(
+        forgotForm({ action: '/oauth/forgot', error: '嘗試次數過多，請稍後再試' })
+      );
+    }
+    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    if (invalid) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '參數無效',
+          brand: 'SendEmail Auth',
+          sub: 'return_to 未白名單',
+          body: '<p class="err">return_to 未白名單。</p>',
+        })
+      );
+    }
+    const parsed = validateForgotEmail(req.body?.email);
+    const actionQ = new URLSearchParams();
+    if (queryClientId(req)) actionQ.set('client_id', queryClientId(req));
+    if (returnTo) actionQ.set('return_to', returnTo);
+    const action = `/oauth/forgot${actionQ.toString() ? `?${actionQ}` : ''}`;
+    if (!parsed.ok) {
+      return res.status(400).type('html').send(forgotForm({ action, returnTo, error: parsed.error }));
+    }
+
+    const [u] = await pool.query(
+      'SELECT id, email FROM global_auth.users WHERE email=? AND status="active" LIMIT 1',
+      [parsed.email]
+    );
+    if (u.length) {
+      const tok = await issueAuthToken(pool, {
+        userId: u[0].id,
+        email: u[0].email,
+        purpose: 'password_reset',
+      });
+      const resetUrl = `${authIssuer()}/oauth/reset?token=${encodeURIComponent(tok)}`;
+      await sendDogfoodEmail(pool, dispatchQueue, {
+        to: u[0].email,
+        subject: 'Reset your SendEmail.ai password',
+        htmlBody: `重設密碼連結（30 分鐘內有效）：<a href="${resetUrl}">${resetUrl}</a>`,
+      }).catch(() => {});
+    }
+
+    return res.type('html').send(
+      forgotForm({
+        action,
+        returnTo,
+        info: '若該 Email 有帳戶，重設連結已寄出。請檢查收件匣。',
+      })
+    );
+  });
+
+  // ——— Reset via token ———
+  app.get('/oauth/reset', (req, res) => {
+    const token = String(req.query.token || '').trim();
+    if (!token) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '連結無效',
+          brand: 'SendEmail Auth',
+          sub: '缺少重設 token',
+          body: '<p class="err">請使用郵件中的完整連結。</p>',
+        })
+      );
+    }
+    return res.type('html').send(resetForm({ action: '/oauth/reset', token }));
+  });
+
+  app.post('/oauth/reset', urlencoded, async (req, res) => {
+    const ip = clientIp(req);
+    if (!(await hit(`oauth:reset:ip:${ip}`, 8, 900))) {
+      return res.status(429).type('html').send(
+        resetForm({
+          action: '/oauth/reset',
+          token: String(req.body?.token || ''),
+          error: '嘗試次數過多，請稍後再試',
+        })
+      );
+    }
+    const token = String(req.body?.token || '').trim();
+    const newPassword = String(req.body?.new_password || '');
+    const confirmPassword = String(req.body?.confirm_password || '');
+    if (!token) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '連結無效',
+          brand: 'SendEmail Auth',
+          sub: '缺少重設 token',
+          body: '<p class="err">請使用郵件中的完整連結。</p>',
+        })
+      );
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH || newPassword !== confirmPassword) {
+      return res.status(400).type('html').send(
+        resetForm({
+          action: '/oauth/reset',
+          token,
+          error:
+            newPassword !== confirmPassword
+              ? '兩次輸入的新密碼不一致'
+              : `新密碼至少 ${MIN_PASSWORD_LENGTH} 個字元`,
+        })
+      );
+    }
+    const [rows] = await pool.query(
+      'SELECT * FROM sendemail_saas.auth_verification_tokens WHERE token_hash=? AND purpose="password_reset" AND used_at IS NULL AND expires_at>NOW() LIMIT 1',
+      [sha256(token)]
+    );
+    if (!rows.length) {
+      return res.status(400).type('html').send(
+        resetForm({
+          action: '/oauth/reset',
+          token,
+          error: '重設連結無效或已過期',
+        })
+      );
+    }
+    await pool.query('UPDATE sendemail_saas.auth_verification_tokens SET used_at=NOW() WHERE id=?', [
+      rows[0].id,
+    ]);
+    await pool.query('UPDATE global_auth.users SET password_hash=? WHERE id=?', [
+      hashPassword(newPassword),
+      rows[0].user_id,
+    ]);
+    await pool.query('DELETE FROM global_auth.sessions WHERE user_id = ?', [rows[0].user_id]).catch(() => {});
+    return res.type('html').send(
+      successPage({
+        title: '密碼已重設',
+        message: '密碼已更新，請回到應用程式重新登入。',
+        returnTo: '',
+      })
+    );
+  });
+
+  // ——— Register (global_auth; no portal auth) ———
+  app.get('/oauth/register', async (req, res) => {
+    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    if (invalid) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '參數無效',
+          brand: 'SendEmail Auth',
+          sub: 'return_to 未白名單',
+          body: '<p class="err">return_to 未白名單。</p>',
+        })
+      );
+    }
+    const actionQ = new URLSearchParams();
+    if (req.query.client_id) actionQ.set('client_id', String(req.query.client_id));
+    if (returnTo) actionQ.set('return_to', returnTo);
+    const action = `/oauth/register${actionQ.toString() ? `?${actionQ}` : ''}`;
+    return res
+      .type('html')
+      .send(registerForm({ action, returnTo, requireInvite: Boolean(process.env.BETA_INVITE_CODE) }));
+  });
+
+  app.post('/oauth/register', urlencoded, async (req, res) => {
+    const ip = clientIp(req);
+    if (!(await hit(`oauth:register:ip:${ip}`, 3, 3600))) {
+      return res.status(429).type('html').send(
+        registerForm({ action: '/oauth/register', error: '嘗試次數過多，請稍後再試' })
+      );
+    }
+    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    if (invalid) {
+      return res.status(400).type('html').send(
+        accountShell({
+          title: '參數無效',
+          brand: 'SendEmail Auth',
+          sub: 'return_to 未白名單',
+          body: '<p class="err">return_to 未白名單。</p>',
+        })
+      );
+    }
+    const actionQ = new URLSearchParams();
+    if (queryClientId(req)) actionQ.set('client_id', queryClientId(req));
+    if (returnTo) actionQ.set('return_to', returnTo);
+    const action = `/oauth/register${actionQ.toString() ? `?${actionQ}` : ''}`;
+
+    const betaCode = process.env.BETA_INVITE_CODE;
+    if (betaCode && String(req.body?.invite_code || '').trim() !== betaCode) {
+      return res.status(403).type('html').send(
+        registerForm({ action, returnTo, error: '目前為邀請制，請提供有效邀請碼或聯絡管理員。' })
+      );
+    }
+
+    const parsed = validateRegisterFields({
+      email: req.body?.email,
+      password: req.body?.password,
+      confirmPassword: req.body?.confirm_password,
+      fullName: req.body?.full_name,
+    });
+    if (!parsed.ok) {
+      return res.status(400).type('html').send(registerForm({ action, returnTo, error: parsed.error }));
+    }
+
+    try {
+      const { sessionToken } = await registerAccount(
+        pool,
+        { email: parsed.email, password: parsed.password, fullName: parsed.fullName },
+        req
+      );
+      setGatewaySessionCookie(res, sessionToken);
+      if (returnTo) {
+        return res.redirect(302, returnTo);
+      }
+      return res.type('html').send(
+        successPage({
+          title: '帳戶已建立',
+          message: '帳戶已建立。請回到 CheckEmail 點「登入現有帳戶」。',
+          returnTo: '',
+        })
+      );
+    } catch (err) {
+      const dup = err && (err.code === 'ER_DUP_ENTRY' || String(err.message || '').includes('Duplicate'));
+      return res.status(dup ? 409 : 500).type('html').send(
+        registerForm({
+          action,
+          returnTo,
+          error: dup ? '此 Email 已註冊，請改用登入或重設密碼。' : '建立帳戶失敗，請稍後再試。',
+        })
+      );
+    }
+  });
+}

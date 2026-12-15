@@ -1,10 +1,6 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import {
-  verifyPassword,
-  sha256,
-  parseCookies,
-} from './auth.js';
+import { verifyPassword } from './auth.js';
 import { insertSession } from './domains/auth/session.js';
 import {
   authIssuer,
@@ -14,35 +10,14 @@ import {
   verifyClientSecret,
   issueAuthorizationCode,
   consumeAuthorizationCode,
+  loadGatewayUser,
+  setGatewaySessionCookie,
+  clearGatewaySessionCookie,
+  clearGatewaySession,
 } from './domains/oauth/index.js';
+import { escapeHtml } from './domains/oauth/html.js';
 
 const urlencoded = express.urlencoded({ extended: false });
-
-const GA_COOKIE = 'ga_session';
-const GA_MAX_AGE = 30 * 86400;
-
-function setGatewaySessionCookie(res, token) {
-  res.setHeader(
-    'Set-Cookie',
-    `${GA_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${GA_MAX_AGE}`
-  );
-}
-
-function clearGatewaySessionCookie(res) {
-  res.setHeader(
-    'Set-Cookie',
-    `${GA_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`
-  );
-}
-
-function escapeHtml(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 function oauthErrorPage(res, status, title, detail) {
   res.status(status).type('html').send(`<!doctype html>
@@ -88,6 +63,8 @@ function loginPage({ query, error = '' }) {
   button{width:100%;padding:12px 14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
   .err{background:#fdeceb;color:#8a1f1a;border:1px solid #f3c4c0;border-radius:10px;padding:10px 12px;margin:0 0 14px;font-size:.9rem}
   .hint{margin:14px 0 0;color:var(--muted);font-size:.8rem}
+  .links{margin:12px 0 0;font-size:.85rem;color:var(--muted)}
+  .links a{color:var(--accent)}
 </style></head><body>
 <main>
   <p class="brand">SendEmail Auth</p>
@@ -100,26 +77,10 @@ function loginPage({ query, error = '' }) {
     <input id="password" name="password" type="password" required minlength="8" autocomplete="current-password">
     <button type="submit">登入並授權</button>
   </form>
+  <p class="links"><a href="/oauth/forgot">忘記密碼</a> · <a href="/oauth/register">建立帳戶</a></p>
   <p class="hint">Issuer：${escapeHtml(authIssuer())}</p>
 </main>
 </body></html>`;
-}
-
-/**
- * Resolve gateway session user from ga_session cookie.
- */
-async function loadGatewayUser(pool, req) {
-  const tok = parseCookies(req)[GA_COOKIE];
-  if (!tok) return null;
-  const [rows] = await pool.query(
-    `SELECT u.id, u.uuid, u.email, u.full_name
-     FROM global_auth.sessions s
-     JOIN global_auth.users u ON u.id = s.user_id
-     WHERE s.token_hash = ? AND s.expires_at > NOW() AND u.status = 'active'
-     LIMIT 1`,
-    [sha256(tok)]
-  );
-  return rows[0] || null;
 }
 
 function redirectWithCode(res, redirectUri, code, state) {
@@ -314,14 +275,6 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
     }
   });
 
-  async function clearGatewaySession(req, res) {
-    const tok = parseCookies(req)[GA_COOKIE];
-    if (tok) {
-      await pool.query('DELETE FROM global_auth.sessions WHERE token_hash = ?', [sha256(tok)]).catch(() => {});
-    }
-    clearGatewaySessionCookie(res);
-  }
-
   /**
    * Front-channel logout (browser): clear ga_session then 302 to whitelisted post_logout_redirect_uri.
    * Query: client_id (required), post_logout_redirect_uri (optional but recommended).
@@ -329,7 +282,7 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
   app.get('/oauth/logout', async (req, res) => {
     const clientId = String(req.query.client_id || '').trim();
     const postLogout = String(req.query.post_logout_redirect_uri || '').trim();
-    await clearGatewaySession(req, res);
+    await clearGatewaySession(pool, req, res);
 
     if (!clientId) {
       return oauthErrorPage(res, 400, '缺少 client_id', 'front-channel logout 需要 client_id');
@@ -356,7 +309,7 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
 
   // S2S / JSON logout (does not clear browser cookie unless caller is the browser)
   app.post('/oauth/logout', async (req, res) => {
-    await clearGatewaySession(req, res);
+    await clearGatewaySession(pool, req, res);
     res.json({ ok: true });
   });
 

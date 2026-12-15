@@ -15,6 +15,7 @@ Token JSON 必須含：`user_uuid`、`email`、`full_name`（另含標準 `acces
 | 項目 | 位置 |
 |------|------|
 | 路由 | `api/routes_oauth_gateway.js`（`GET /oauth/authorize`、`POST /oauth/login`、`POST /oauth/token`、`GET|POST /oauth/logout`） |
+| 帳戶頁 | `api/routes_oauth_account.js`（`GET|POST /oauth/account/password`、`/oauth/forgot`、`/oauth/reset`、`/oauth/register`；密碼寫 `global_auth`；`return_to` 白名單） |
 | Domain | `api/domains/oauth/` |
 | 表 | `global_auth.oauth_clients`、`global_auth.oauth_authorization_codes` |
 | Migration | `api/sql/global_auth_oauth_gateway.sql` |
