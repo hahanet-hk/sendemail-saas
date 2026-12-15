@@ -57,7 +57,16 @@ function oauthErrorPage(res, status, title, detail) {
 
 function loginPage({ query, error = '' }) {
   const q = new URLSearchParams();
-  for (const k of ['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state', 'scope']) {
+  for (const k of [
+    'client_id',
+    'redirect_uri',
+    'response_type',
+    'code_challenge',
+    'code_challenge_method',
+    'state',
+    'scope',
+    'prompt',
+  ]) {
     if (query[k]) q.set(k, String(query[k]));
   }
   const action = `/oauth/login?${q.toString()}`;
@@ -177,8 +186,16 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
       return oauthErrorPage(res, 400, 'redirect_uri 未白名單', '此 redirect_uri 未登記於 OAuth client');
     }
 
-    const user = await loadGatewayUser(pool, req);
+    // OIDC prompt=login: always show the login form (ignore existing ga_session).
+    const prompt = String(req.query.prompt || '')
+      .split(/[+\s]/)
+      .map((p) => p.trim().toLowerCase())
+      .filter(Boolean);
+    const forceLogin = prompt.includes('login');
+
+    const user = forceLogin ? null : await loadGatewayUser(pool, req);
     if (!user) {
+      if (forceLogin) clearGatewaySessionCookie(res);
       return res.type('html').send(loginPage({ query: req.query }));
     }
 
