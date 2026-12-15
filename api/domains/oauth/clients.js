@@ -52,6 +52,37 @@ export function isRedirectAllowed(client, redirectUri) {
   return client.redirect_uris.includes(uri);
 }
 
+/** Paths allowed for front-channel post_logout_redirect_uri (same origin as a registered redirect). */
+const POST_LOGOUT_PATHS = new Set(['/', '/auth/login']);
+
+/**
+ * Front-channel logout return URL: exact origin must match a registered OAuth redirect_uri,
+ * path must be `/` or `/auth/login`, and no query/hash (open-redirect safe).
+ * @param {{ redirect_uris: string[] }} client
+ * @param {string} postLogoutRedirectUri
+ */
+export function isPostLogoutRedirectAllowed(client, postLogoutRedirectUri) {
+  const raw = String(postLogoutRedirectUri || '').trim();
+  if (!raw) return false;
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (target.search || target.hash) return false;
+  if (!POST_LOGOUT_PATHS.has(target.pathname)) return false;
+  const origins = new Set();
+  for (const r of client.redirect_uris || []) {
+    try {
+      origins.add(new URL(String(r)).origin);
+    } catch {
+      /* skip bad entry */
+    }
+  }
+  return origins.has(target.origin);
+}
+
 /**
  * @param {{ client_secret_hash: string }} client
  * @param {string} secret

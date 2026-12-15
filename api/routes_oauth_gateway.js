@@ -10,6 +10,7 @@ import {
   authIssuer,
   loadActiveClient,
   isRedirectAllowed,
+  isPostLogoutRedirectAllowed,
   verifyClientSecret,
   issueAuthorizationCode,
   consumeAuthorizationCode,
@@ -147,7 +148,8 @@ function oauthTokenError(res, status, error, description) {
 
 /**
  * Register OAuth AS routes for auth.sendemail.ai (issuer base).
- * Endpoints: GET /oauth/authorize, POST /oauth/login, POST /oauth/token, GET /.well-known/openid-configuration
+ * Endpoints: GET /oauth/authorize, POST /oauth/login, POST /oauth/token,
+ * GET|POST /oauth/logout, GET /.well-known/openid-configuration
  */
 export function registerOauthGatewayRoutes(app, pool, redisConnection) {
   app.get('/.well-known/openid-configuration', (_req, res) => {
@@ -156,6 +158,7 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
       issuer,
       authorization_endpoint: `${issuer}/oauth/authorize`,
       token_endpoint: `${issuer}/oauth/token`,
+      end_session_endpoint: `${issuer}/oauth/logout`,
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code'],
       code_challenge_methods_supported: ['S256'],
@@ -311,13 +314,49 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
     }
   });
 
-  // Optional logout for gateway cookie
-  app.post('/oauth/logout', async (req, res) => {
+  async function clearGatewaySession(req, res) {
     const tok = parseCookies(req)[GA_COOKIE];
     if (tok) {
       await pool.query('DELETE FROM global_auth.sessions WHERE token_hash = ?', [sha256(tok)]).catch(() => {});
     }
     clearGatewaySessionCookie(res);
+  }
+
+  /**
+   * Front-channel logout (browser): clear ga_session then 302 to whitelisted post_logout_redirect_uri.
+   * Query: client_id (required), post_logout_redirect_uri (optional but recommended).
+   */
+  app.get('/oauth/logout', async (req, res) => {
+    const clientId = String(req.query.client_id || '').trim();
+    const postLogout = String(req.query.post_logout_redirect_uri || '').trim();
+    await clearGatewaySession(req, res);
+
+    if (!clientId) {
+      return oauthErrorPage(res, 400, '缺少 client_id', 'front-channel logout 需要 client_id');
+    }
+    const client = await loadActiveClient(pool, clientId);
+    if (!client) {
+      return oauthErrorPage(res, 400, '未知的 client', 'client_id 無效或已停用');
+    }
+    if (postLogout) {
+      if (!isPostLogoutRedirectAllowed(client, postLogout)) {
+        return oauthErrorPage(
+          res,
+          400,
+          'post_logout_redirect_uri 未白名單',
+          '僅允許與 OAuth redirect 同 origin 的 / 或 /auth/login'
+        );
+      }
+      return res.redirect(302, postLogout);
+    }
+    return res.type('html').send(`<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>已登出</title></head>
+<body><main><h1>已登出</h1><p>閘道工作階段已清除。</p></main></body></html>`);
+  });
+
+  // S2S / JSON logout (does not clear browser cookie unless caller is the browser)
+  app.post('/oauth/logout', async (req, res) => {
+    await clearGatewaySession(req, res);
     res.json({ ok: true });
   });
 
