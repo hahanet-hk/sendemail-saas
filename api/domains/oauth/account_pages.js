@@ -1,4 +1,5 @@
 import { escapeHtml as esc } from './html.js';
+import { accountFormHiddenFieldsHtml } from './account_form_context.js';
 
 const SHELL_CSS = `
   :root { color-scheme: light; --ink:#142033; --muted:#5b6b7c; --bg:#eef3f8; --card:#fff; --accent:#0f6a6a; --line:#d5deea; }
@@ -34,7 +35,15 @@ export function accountShell({ title, brand, sub, body, error = '', info = '' })
 </body></html>`;
 }
 
-export function changePasswordForm({ action, email = '', returnTo = '', requireEmail = false, error = '', info = '' }) {
+export function changePasswordForm({
+  action,
+  email = '',
+  clientId = '',
+  returnTo = '',
+  requireEmail = false,
+  error = '',
+  info = '',
+}) {
   const emailBlock = requireEmail
     ? `<label for="email">Email</label>
     <input id="email" name="email" type="email" required autocomplete="username" value="${esc(email)}">`
@@ -42,7 +51,7 @@ export function changePasswordForm({ action, email = '', returnTo = '', requireE
     <input type="hidden" name="email" value="${esc(email)}">`;
   const body = `
   <form method="post" action="${esc(action)}" autocomplete="on">
-    ${returnTo ? `<input type="hidden" name="return_to" value="${esc(returnTo)}">` : ''}
+    ${accountFormHiddenFieldsHtml(esc, { clientId, returnTo })}
     ${emailBlock}
     <label for="current_password">目前密碼</label>
     <input id="current_password" name="current_password" type="password" required minlength="8" autocomplete="current-password">
@@ -63,10 +72,10 @@ export function changePasswordForm({ action, email = '', returnTo = '', requireE
   });
 }
 
-export function forgotForm({ action, returnTo = '', error = '', info = '' }) {
+export function forgotForm({ action, clientId = '', returnTo = '', error = '', info = '' }) {
   const body = `
   <form method="post" action="${esc(action)}" autocomplete="on">
-    ${returnTo ? `<input type="hidden" name="return_to" value="${esc(returnTo)}">` : ''}
+    ${accountFormHiddenFieldsHtml(esc, { clientId, returnTo })}
     <label for="email">Email</label>
     <input id="email" name="email" type="email" required autocomplete="username">
     <button type="submit">寄送重設連結</button>
@@ -102,7 +111,17 @@ export function resetForm({ action, token, error = '', info = '' }) {
   });
 }
 
-export function registerForm({ action, returnTo = '', error = '', info = '', requireInvite = false }) {
+/** User-visible copy for any register failure after validation (no email existence leak). */
+export const REGISTER_FAILURE_MESSAGE = '建立帳戶失敗，請稍後再試或改用登入。';
+
+export function registerForm({
+  action,
+  clientId = '',
+  returnTo = '',
+  error = '',
+  info = '',
+  requireInvite = false,
+}) {
   const inviteBlock = requireInvite
     ? `<label for="invite_code">邀請碼</label>
     <input id="invite_code" name="invite_code" type="text" required autocomplete="off">`
@@ -110,7 +129,7 @@ export function registerForm({ action, returnTo = '', error = '', info = '', req
     <input id="invite_code" name="invite_code" type="text" autocomplete="off">`;
   const body = `
   <form method="post" action="${esc(action)}" autocomplete="on">
-    ${returnTo ? `<input type="hidden" name="return_to" value="${esc(returnTo)}">` : ''}
+    ${accountFormHiddenFieldsHtml(esc, { clientId, returnTo })}
     <label for="email">Email</label>
     <input id="email" name="email" type="email" required autocomplete="username">
     <label for="full_name">顯示名稱（可選）</label>

@@ -17,6 +17,11 @@ export {
   MIN_PASSWORD_LENGTH,
 } from './account_flow.js';
 export {
+  buildAccountAction,
+  accountFormHiddenFieldsHtml,
+  readAccountFormParams,
+} from './account_form_context.js';
+export {
   GA_COOKIE,
   loadGatewayUser,
   setGatewaySessionCookie,

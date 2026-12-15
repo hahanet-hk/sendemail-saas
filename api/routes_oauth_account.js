@@ -15,12 +15,14 @@ import {
   validateForgotEmail,
   MIN_PASSWORD_LENGTH,
 } from './domains/oauth/index.js';
+import { buildAccountAction } from './domains/oauth/account_form_context.js';
 import {
   changePasswordForm,
   forgotForm,
   resetForm,
   registerForm,
   accountShell,
+  REGISTER_FAILURE_MESSAGE,
 } from './domains/oauth/account_pages.js';
 import { escapeHtml } from './domains/oauth/html.js';
 
@@ -42,16 +44,17 @@ function queryClientId(req) {
 
 /**
  * Resolve optional return_to against OAuth client whitelist (open-redirect safe).
+ * Requires both client_id and return_to (from query or body).
  */
 async function resolveReturnTo(pool, req) {
   const clientId = queryClientId(req);
   const returnTo = queryReturnTo(req);
-  if (!clientId || !returnTo) return { client: null, returnTo: '' };
+  if (!clientId || !returnTo) return { client: null, clientId, returnTo: '' };
   const client = await loadActiveClient(pool, clientId);
   if (!client || !isAccountReturnAllowed(client, returnTo)) {
-    return { client, returnTo: '', invalid: Boolean(returnTo) };
+    return { client, clientId, returnTo: '', invalid: Boolean(returnTo) };
   }
-  return { client, returnTo };
+  return { client, clientId, returnTo };
 }
 
 function successPage({ title, message, returnTo }) {
@@ -80,14 +83,13 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
       if (n === 1) await redis.expire(key, sec);
       return n <= max;
     } catch {
-      // Fail closed for password endpoints
       return false;
     }
   };
 
   // ——— Change password ———
   app.get('/oauth/account/password', async (req, res) => {
-    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
     if (invalid) {
       return res.status(400).type('html').send(
         accountShell({
@@ -98,15 +100,14 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         })
       );
     }
+    const cid = clientId || queryClientId(req);
+    const action = buildAccountAction('/oauth/account/password', { clientId: cid, returnTo });
     const user = await loadGatewayUser(pool, req);
-    const actionQ = new URLSearchParams();
-    if (req.query.client_id) actionQ.set('client_id', String(req.query.client_id));
-    if (returnTo) actionQ.set('return_to', returnTo);
-    const action = `/oauth/account/password${actionQ.toString() ? `?${actionQ}` : ''}`;
     if (user) {
       return res.type('html').send(
         changePasswordForm({
           action,
+          clientId: cid,
           email: user.email || '',
           returnTo,
           requireEmail: false,
@@ -116,6 +117,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     return res.type('html').send(
       changePasswordForm({
         action,
+        clientId: cid,
         email: '',
         returnTo,
         requireEmail: true,
@@ -124,18 +126,26 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
   });
 
   app.post('/oauth/account/password', urlencoded, async (req, res) => {
+    const cidEarly = queryClientId(req);
+    const returnToRawEarly = queryReturnTo(req);
+    const actionFor = (clientId, returnTo) =>
+      buildAccountAction('/oauth/account/password', { clientId, returnTo });
+
     const ip = clientIp(req);
     if (!(await hit(`oauth:pwchange:ip:${ip}`, 8, 900))) {
       return res.status(429).type('html').send(
         changePasswordForm({
-          action: '/oauth/account/password',
+          action: actionFor(cidEarly, returnToRawEarly),
+          clientId: cidEarly,
+          returnTo: returnToRawEarly,
           requireEmail: true,
           error: '嘗試次數過多，請稍後再試',
         })
       );
     }
 
-    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
+    const cid = clientId || cidEarly;
     if (invalid) {
       return res.status(400).type('html').send(
         accountShell({
@@ -154,18 +164,28 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const currentPassword = String(body.current_password || '');
     const newPassword = String(body.new_password || '');
     const confirmPassword = String(body.confirm_password || '');
+    // Keep whitelist-validated returnTo when present; else preserve raw for hidden re-render
+    // only if still empty after resolve (no client → cannot validate).
+    const returnForForm = returnTo || '';
+
+    const renderErr = async (status, error, opts = {}) => {
+      const sessionUser = await loadGatewayUser(pool, req);
+      return res.status(status).type('html').send(
+        changePasswordForm({
+          action: actionFor(cid, returnForForm),
+          clientId: cid,
+          returnTo: returnForForm,
+          email: opts.email ?? '',
+          requireEmail: opts.requireEmail ?? !sessionUser,
+          error,
+        })
+      );
+    };
 
     let user = await loadGatewayUser(pool, req);
     if (!user) {
       if (!email) {
-        return res.status(401).type('html').send(
-          changePasswordForm({
-            action: '/oauth/account/password',
-            returnTo,
-            requireEmail: true,
-            error: '請先登入或提供 Email 與目前密碼',
-          })
-        );
+        return renderErr(401, '請先登入或提供 Email 與目前密碼', { requireEmail: true });
       }
       const [rows] = await pool.query(
         `SELECT id, uuid, email, password_hash, full_name, status
@@ -173,29 +193,16 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         [email]
       );
       if (!rows.length || rows[0].status !== 'active') {
-        return res.status(401).type('html').send(
-          changePasswordForm({
-            action: '/oauth/account/password',
-            email,
-            returnTo,
-            requireEmail: true,
-            error: 'Email 或目前密碼錯誤',
-          })
-        );
+        return renderErr(401, 'Email 或目前密碼錯誤', { email, requireEmail: true });
       }
       user = rows[0];
     }
 
     if (!(await hit(`oauth:pwchange:user:${user.id}`, 5, 900))) {
-      return res.status(429).type('html').send(
-        changePasswordForm({
-          action: '/oauth/account/password',
-          email: user.email || email,
-          returnTo,
-          requireEmail: !user.email,
-          error: '此帳戶嘗試次數過多，請稍後再試',
-        })
-      );
+      return renderErr(429, '此帳戶嘗試次數過多，請稍後再試', {
+        email: user.email || email,
+        requireEmail: !(await loadGatewayUser(pool, req)),
+      });
     }
 
     const hasExistingHash = Boolean(user.password_hash);
@@ -206,34 +213,23 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
       hasExistingHash,
     });
     if (!validated.ok) {
-      return res.status(400).type('html').send(
-        changePasswordForm({
-          action: '/oauth/account/password',
-          email: user.email || email,
-          returnTo,
-          requireEmail: !(await loadGatewayUser(pool, req)),
-          error: validated.error,
-        })
-      );
+      return renderErr(400, validated.error, {
+        email: user.email || email,
+        requireEmail: !(await loadGatewayUser(pool, req)),
+      });
     }
 
     if (hasExistingHash && !verifyPassword(currentPassword, user.password_hash)) {
-      return res.status(401).type('html').send(
-        changePasswordForm({
-          action: '/oauth/account/password',
-          email: user.email || email,
-          returnTo,
-          requireEmail: !(await loadGatewayUser(pool, req)),
-          error: '目前密碼不正確',
-        })
-      );
+      return renderErr(401, '目前密碼不正確', {
+        email: user.email || email,
+        requireEmail: !(await loadGatewayUser(pool, req)),
+      });
     }
 
     await pool.query('UPDATE global_auth.users SET password_hash=? WHERE id=?', [
       hashPassword(newPassword),
       user.id,
     ]);
-    // Drop other gateway sessions for this user; keep/reissue current browser session
     await pool.query('DELETE FROM global_auth.sessions WHERE user_id = ?', [user.id]).catch(() => {});
     const sessionToken = await insertSession(pool, user.id, req);
     setGatewaySessionCookie(res, sessionToken);
@@ -252,7 +248,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
 
   // ——— Forgot password ———
   app.get('/oauth/forgot', async (req, res) => {
-    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
     if (invalid) {
       return res.status(400).type('html').send(
         accountShell({
@@ -263,21 +259,30 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         })
       );
     }
-    const actionQ = new URLSearchParams();
-    if (req.query.client_id) actionQ.set('client_id', String(req.query.client_id));
-    if (returnTo) actionQ.set('return_to', returnTo);
-    const action = `/oauth/forgot${actionQ.toString() ? `?${actionQ}` : ''}`;
-    return res.type('html').send(forgotForm({ action, returnTo }));
+    const cid = clientId || queryClientId(req);
+    const action = buildAccountAction('/oauth/forgot', { clientId: cid, returnTo });
+    return res.type('html').send(forgotForm({ action, clientId: cid, returnTo }));
   });
 
   app.post('/oauth/forgot', urlencoded, async (req, res) => {
+    const cidEarly = queryClientId(req);
+    const returnToRawEarly = queryReturnTo(req);
     const ip = clientIp(req);
     if (!(await hit(`oauth:forgot:ip:${ip}`, 5, 3600))) {
       return res.status(429).type('html').send(
-        forgotForm({ action: '/oauth/forgot', error: '嘗試次數過多，請稍後再試' })
+        forgotForm({
+          action: buildAccountAction('/oauth/forgot', {
+            clientId: cidEarly,
+            returnTo: returnToRawEarly,
+          }),
+          clientId: cidEarly,
+          returnTo: returnToRawEarly,
+          error: '嘗試次數過多，請稍後再試',
+        })
       );
     }
-    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
+    const cid = clientId || cidEarly;
     if (invalid) {
       return res.status(400).type('html').send(
         accountShell({
@@ -288,13 +293,13 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         })
       );
     }
+    const action = buildAccountAction('/oauth/forgot', { clientId: cid, returnTo });
     const parsed = validateForgotEmail(req.body?.email);
-    const actionQ = new URLSearchParams();
-    if (queryClientId(req)) actionQ.set('client_id', queryClientId(req));
-    if (returnTo) actionQ.set('return_to', returnTo);
-    const action = `/oauth/forgot${actionQ.toString() ? `?${actionQ}` : ''}`;
     if (!parsed.ok) {
-      return res.status(400).type('html').send(forgotForm({ action, returnTo, error: parsed.error }));
+      return res
+        .status(400)
+        .type('html')
+        .send(forgotForm({ action, clientId: cid, returnTo, error: parsed.error }));
     }
 
     const [u] = await pool.query(
@@ -318,6 +323,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     return res.type('html').send(
       forgotForm({
         action,
+        clientId: cid,
         returnTo,
         info: '若該 Email 有帳戶，重設連結已寄出。請檢查收件匣。',
       })
@@ -408,7 +414,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
 
   // ——— Register (global_auth; no portal auth) ———
   app.get('/oauth/register', async (req, res) => {
-    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
     if (invalid) {
       return res.status(400).type('html').send(
         accountShell({
@@ -419,23 +425,37 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         })
       );
     }
-    const actionQ = new URLSearchParams();
-    if (req.query.client_id) actionQ.set('client_id', String(req.query.client_id));
-    if (returnTo) actionQ.set('return_to', returnTo);
-    const action = `/oauth/register${actionQ.toString() ? `?${actionQ}` : ''}`;
-    return res
-      .type('html')
-      .send(registerForm({ action, returnTo, requireInvite: Boolean(process.env.BETA_INVITE_CODE) }));
+    const cid = clientId || queryClientId(req);
+    const action = buildAccountAction('/oauth/register', { clientId: cid, returnTo });
+    return res.type('html').send(
+      registerForm({
+        action,
+        clientId: cid,
+        returnTo,
+        requireInvite: Boolean(process.env.BETA_INVITE_CODE),
+      })
+    );
   });
 
   app.post('/oauth/register', urlencoded, async (req, res) => {
+    const cidEarly = queryClientId(req);
+    const returnToRawEarly = queryReturnTo(req);
     const ip = clientIp(req);
     if (!(await hit(`oauth:register:ip:${ip}`, 3, 3600))) {
       return res.status(429).type('html').send(
-        registerForm({ action: '/oauth/register', error: '嘗試次數過多，請稍後再試' })
+        registerForm({
+          action: buildAccountAction('/oauth/register', {
+            clientId: cidEarly,
+            returnTo: returnToRawEarly,
+          }),
+          clientId: cidEarly,
+          returnTo: returnToRawEarly,
+          error: '嘗試次數過多，請稍後再試',
+        })
       );
     }
-    const { returnTo, invalid } = await resolveReturnTo(pool, req);
+    const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
+    const cid = clientId || cidEarly;
     if (invalid) {
       return res.status(400).type('html').send(
         accountShell({
@@ -446,15 +466,19 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         })
       );
     }
-    const actionQ = new URLSearchParams();
-    if (queryClientId(req)) actionQ.set('client_id', queryClientId(req));
-    if (returnTo) actionQ.set('return_to', returnTo);
-    const action = `/oauth/register${actionQ.toString() ? `?${actionQ}` : ''}`;
+    const action = buildAccountAction('/oauth/register', { clientId: cid, returnTo });
+    const requireInvite = Boolean(process.env.BETA_INVITE_CODE);
 
     const betaCode = process.env.BETA_INVITE_CODE;
     if (betaCode && String(req.body?.invite_code || '').trim() !== betaCode) {
       return res.status(403).type('html').send(
-        registerForm({ action, returnTo, error: '目前為邀請制，請提供有效邀請碼或聯絡管理員。' })
+        registerForm({
+          action,
+          clientId: cid,
+          returnTo,
+          requireInvite,
+          error: '目前為邀請制，請提供有效邀請碼或聯絡管理員。',
+        })
       );
     }
 
@@ -465,7 +489,15 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
       fullName: req.body?.full_name,
     });
     if (!parsed.ok) {
-      return res.status(400).type('html').send(registerForm({ action, returnTo, error: parsed.error }));
+      return res.status(400).type('html').send(
+        registerForm({
+          action,
+          clientId: cid,
+          returnTo,
+          requireInvite,
+          error: parsed.error,
+        })
+      );
     }
 
     try {
@@ -485,13 +517,15 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           returnTo: '',
         })
       );
-    } catch (err) {
-      const dup = err && (err.code === 'ER_DUP_ENTRY' || String(err.message || '').includes('Duplicate'));
-      return res.status(dup ? 409 : 500).type('html').send(
+    } catch {
+      // Same status + copy for duplicate email and other failures — no account enumeration.
+      return res.status(400).type('html').send(
         registerForm({
           action,
+          clientId: cid,
           returnTo,
-          error: dup ? '此 Email 已註冊，請改用登入或重設密碼。' : '建立帳戶失敗，請稍後再試。',
+          requireInvite,
+          error: REGISTER_FAILURE_MESSAGE,
         })
       );
     }
