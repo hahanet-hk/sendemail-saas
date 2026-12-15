@@ -3,6 +3,7 @@ export {
   parseRedirectUris,
   loadActiveClient,
   isRedirectAllowed,
+  isPostLogoutRedirectAllowed,
   verifyClientSecret,
   mintClientSecret,
 } from './clients.js';

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseRedirectUris,
   isRedirectAllowed,
+  isPostLogoutRedirectAllowed,
   verifyClientSecret,
   mintClientSecret,
 } from './clients.js';
@@ -28,6 +29,24 @@ test('isRedirectAllowed is exact-match only', () => {
   assert.equal(isRedirectAllowed(client, 'https://checkemail.ai/auth/callback'), true);
   assert.equal(isRedirectAllowed(client, 'https://evil.example/auth/callback'), false);
   assert.equal(isRedirectAllowed(client, 'http://127.0.0.1:3001/auth/callback/'), false);
+});
+
+test('isPostLogoutRedirectAllowed allows same-origin / and /auth/login only', () => {
+  const client = {
+    redirect_uris: [
+      'http://127.0.0.1:3001/auth/callback',
+      'https://checkemail.ai/auth/callback',
+    ],
+  };
+  assert.equal(isPostLogoutRedirectAllowed(client, 'http://127.0.0.1:3001/auth/login'), true);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'http://127.0.0.1:3001/'), true);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'https://checkemail.ai/auth/login'), true);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'https://checkemail.ai/'), true);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'https://evil.example/auth/login'), false);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'https://checkemail.ai/auth/callback'), false);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'https://checkemail.ai/auth/login?x=1'), false);
+  assert.equal(isPostLogoutRedirectAllowed(client, 'https://checkemail.ai/auth/login#frag'), false);
+  assert.equal(isPostLogoutRedirectAllowed(client, ''), false);
 });
 
 test('verifyClientSecret uses sha256 hash compare', () => {

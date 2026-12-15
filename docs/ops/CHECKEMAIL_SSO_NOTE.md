@@ -13,7 +13,9 @@
 | `SSO_SESSION_SECRET` | Checkemail 自己的 session HMAC，長隨機 |
 | `SSO_FIXTURE_USER_UUID` | 正式／聯調閘道時必須為空 |
 
-程式會拼 `{SSO_AUTH_URL}/oauth/authorize` 與 `/oauth/token`，並要求 token 回傳 `user_uuid`。
+程式會拼 `{SSO_AUTH_URL}/oauth/authorize`、`/oauth/token`，並要求 token 回傳 `user_uuid`。  
+登出走瀏覽器 front-channel：checkemail `/auth/logout` 清 `ce_session` 後 302 到  
+`{SSO_AUTH_URL}/oauth/logout?client_id=…&post_logout_redirect_uri=<同 origin 的 /auth/login>`（閘道清 `ga_session`）。
 
 ## compose 注入
 
