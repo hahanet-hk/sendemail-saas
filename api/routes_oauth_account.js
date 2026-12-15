@@ -13,6 +13,8 @@ import {
   validatePasswordChange,
   validateRegisterFields,
   validateForgotEmail,
+  validateDisplayName,
+  verifyClientSecret,
   MIN_PASSWORD_LENGTH,
 } from './domains/oauth/index.js';
 import { buildAccountAction } from './domains/oauth/account_form_context.js';
@@ -27,6 +29,19 @@ import {
 import { escapeHtml } from './domains/oauth/html.js';
 
 const urlencoded = express.urlencoded({ extended: false });
+
+function parseBasicAuth(req) {
+  const h = String(req.headers.authorization || '');
+  if (!h.startsWith('Basic ')) return null;
+  try {
+    const decoded = Buffer.from(h.slice(6), 'base64').toString('utf8');
+    const i = decoded.indexOf(':');
+    if (i < 0) return null;
+    return { client_id: decoded.slice(0, i), client_secret: decoded.slice(i + 1) };
+  } catch {
+    return null;
+  }
+}
 
 function clientIp(req) {
   return String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1')
@@ -529,5 +544,50 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         })
       );
     }
+  });
+
+  /**
+   * RP profile write: OAuth client credentials → update global_auth.users.full_name by uuid.
+   * Used by checkemail /api/account/profile (no parallel portal auth).
+   */
+  app.put('/oauth/rp/profile', async (req, res) => {
+    const ip = clientIp(req);
+    if (!(await hit(`oauth:rpprofile:ip:${ip}`, 30, 900))) {
+      return res.status(429).json({ error: 'RATE_LIMITED' });
+    }
+    const basic = parseBasicAuth(req);
+    const clientId = String(basic?.client_id || req.body?.client_id || '').trim();
+    const clientSecret = String(basic?.client_secret || req.body?.client_secret || '');
+    const client = await loadActiveClient(pool, clientId);
+    if (!client || !verifyClientSecret(client, clientSecret)) {
+      return res.status(401).json({ error: 'invalid_client' });
+    }
+
+    const userUuid = String(req.body?.user_uuid || '').trim();
+    const parsed = validateDisplayName(req.body?.full_name);
+    if (!userUuid) return res.status(400).json({ error: 'USER_UUID_REQUIRED' });
+    if (!parsed.ok) return res.status(400).json({ error: 'INVALID_DISPLAY_NAME', message: parsed.error });
+
+    if (!(await hit(`oauth:rpprofile:user:${userUuid}`, 10, 900))) {
+      return res.status(429).json({ error: 'RATE_LIMITED' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT id, uuid, email, full_name, status FROM global_auth.users WHERE uuid = ? LIMIT 1`,
+      [userUuid]
+    );
+    if (!rows.length || rows[0].status !== 'active') {
+      return res.status(404).json({ error: 'USER_NOT_FOUND' });
+    }
+
+    await pool.query('UPDATE global_auth.users SET full_name=? WHERE id=?', [
+      parsed.fullName || null,
+      rows[0].id,
+    ]);
+    const [up] = await pool.query(
+      'SELECT uuid, email, full_name, status FROM global_auth.users WHERE id=? LIMIT 1',
+      [rows[0].id]
+    );
+    return res.json({ ok: true, user: up[0] });
   });
 }

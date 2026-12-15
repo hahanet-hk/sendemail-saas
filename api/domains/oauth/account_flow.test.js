@@ -4,6 +4,7 @@ import {
   validatePasswordChange,
   validateRegisterFields,
   validateForgotEmail,
+  validateDisplayName,
   isAccountReturnAllowed,
   MIN_PASSWORD_LENGTH,
 } from './account_flow.js';
@@ -77,7 +78,16 @@ test('isAccountReturnAllowed mirrors logout origin rules', () => {
   };
   assert.equal(isAccountReturnAllowed(client, 'https://checkemail.ai/auth/login'), true);
   assert.equal(isAccountReturnAllowed(client, 'https://checkemail.ai/auth/start'), true);
+  assert.equal(isAccountReturnAllowed(client, 'https://checkemail.ai/account'), true);
   assert.equal(isAccountReturnAllowed(client, 'https://checkemail.ai/'), true);
   assert.equal(isAccountReturnAllowed(client, 'https://evil.example/auth/login'), false);
   assert.equal(isAccountReturnAllowed(client, 'https://checkemail.ai/auth/login?x=1'), false);
+});
+
+test('validateDisplayName caps length', () => {
+  assert.equal(validateDisplayName('Ada').ok, true);
+  assert.equal(validateDisplayName('Ada').fullName, 'Ada');
+  assert.equal(validateDisplayName('x'.repeat(121)).ok, false);
+  assert.equal(validateDisplayName('  ').ok, true);
+  assert.equal(validateDisplayName('  ').fullName, '');
 });

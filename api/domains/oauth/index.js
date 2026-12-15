@@ -12,6 +12,7 @@ export {
   validatePasswordChange,
   validateRegisterFields,
   validateForgotEmail,
+  validateDisplayName,
   isAccountReturnAllowed,
   ACCOUNT_RETURN_PATHS,
   MIN_PASSWORD_LENGTH,

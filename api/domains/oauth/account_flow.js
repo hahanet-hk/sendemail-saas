@@ -67,7 +67,19 @@ export function validateForgotEmail(email) {
 /**
  * Paths allowed for account return_to (same origin discipline as post_logout).
  */
-export const ACCOUNT_RETURN_PATHS = new Set(['/', '/auth/login', '/auth/start']);
+export const ACCOUNT_RETURN_PATHS = new Set(['/', '/auth/login', '/auth/start', '/account']);
+
+/**
+ * Validate display-name / full_name for profile updates.
+ * @returns {{ ok: true, fullName: string } | { ok: false, error: string }}
+ */
+export function validateDisplayName(fullName) {
+  const name = String(fullName ?? '').trim();
+  if (name.length > 120) {
+    return { ok: false, error: '顯示名稱最多 120 個字元' };
+  }
+  return { ok: true, fullName: name };
+}
 
 /**
  * Re-export shape: same origin as OAuth redirect, allowed path, no query/hash.
