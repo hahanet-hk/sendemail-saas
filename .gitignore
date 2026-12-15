@@ -7,8 +7,10 @@ dist/
 *.log
 *.bak
 *.sql
+!api/sql/*.sql
 *.pem
 *.key
 .DS_Store
 local-proxy/
 docker-compose.local.yml
+ops/secrets/
