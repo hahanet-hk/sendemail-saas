@@ -14,9 +14,13 @@ import mysql from 'mysql2/promise';
 import { mintClientSecret, parseRedirectUris } from '../domains/oauth/clients.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
+const PKG_ROOT = path.resolve(__dirname, '..'); // api/ locally, /app in image
+const REPO_ROOT = fs.existsSync(path.join(PKG_ROOT, '..', 'docker-compose.yml'))
+  ? path.resolve(PKG_ROOT, '..')
+  : PKG_ROOT;
 const SQL_PATH = path.join(__dirname, '../sql/global_auth_oauth_gateway.sql');
-const SECRETS_DIR = path.join(REPO_ROOT, 'ops', 'secrets');
+const SECRETS_DIR =
+  process.env.OAUTH_SECRETS_DIR || path.join(REPO_ROOT, 'ops', 'secrets');
 const SECRET_FILE = path.join(SECRETS_DIR, 'checkemail-oauth-client.env');
 
 const CLIENT_ID = 'checkemail_web';
