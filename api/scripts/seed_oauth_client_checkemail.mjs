@@ -41,7 +41,19 @@ function loadDotEnv() {
   }
 }
 
-async function applyMigration(pool) {
+async function tablesReady(pool) {
+  const [rows] = await pool.query(
+    `SELECT COUNT(*) AS c FROM information_schema.tables
+     WHERE table_schema = 'global_auth'
+       AND table_name IN ('oauth_clients', 'oauth_authorization_codes')`
+  );
+  return Number(rows[0]?.c || 0) >= 2;
+}
+
+async function applyMigration(pool, { skipDdl }) {
+  if (skipDdl || (await tablesReady(pool))) {
+    return { skipped: true };
+  }
   const sql = fs.readFileSync(SQL_PATH, 'utf8');
   // mysql2 multi-statement: split on semicolons carefully enough for our DDL file
   const statements = sql
@@ -51,6 +63,7 @@ async function applyMigration(pool) {
   for (const stmt of statements) {
     await pool.query(stmt);
   }
+  return { skipped: false };
 }
 
 function writeSecretFile({ clientId, secret, redirects, rotated }) {
@@ -76,6 +89,7 @@ function writeSecretFile({ clientId, secret, redirects, rotated }) {
 async function main() {
   loadDotEnv();
   const rotate = process.argv.includes('--rotate-secret');
+  const skipDdl = process.argv.includes('--skip-ddl');
   const pool = mysql.createPool({
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 3307),
@@ -87,7 +101,7 @@ async function main() {
   });
 
   try {
-    await applyMigration(pool);
+    await applyMigration(pool, { skipDdl });
 
     const [existing] = await pool.query(
       `SELECT id, client_id, client_secret_hash, redirect_uris, status
