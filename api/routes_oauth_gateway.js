@@ -65,6 +65,10 @@ function loginPage({ query, error = '' }) {
   .hint{margin:14px 0 0;color:var(--muted);font-size:.8rem}
   .links{margin:12px 0 0;font-size:.85rem;color:var(--muted)}
   .links a{color:var(--accent)}
+  .factors{margin:16px 0 0;display:grid;gap:8px}
+  .factors a{display:block;text-align:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;text-decoration:none;color:var(--ink);font-weight:600}
+  .factors a:hover{border-color:var(--accent);color:var(--accent)}
+  .or{margin:14px 0 0;text-align:center;color:var(--muted);font-size:.8rem}
 </style></head><body>
 <main>
   <p class="brand">SendEmail Auth</p>
@@ -77,8 +81,13 @@ function loginPage({ query, error = '' }) {
     <input id="password" name="password" type="password" required minlength="8" autocomplete="current-password">
     <button type="submit">登入並授權</button>
   </form>
+  <p class="or">或使用其他登入方式</p>
+  <div class="factors">
+    <a href="/oauth/google/start?${q.toString()}">使用 Google 繼續</a>
+    <a href="/oauth/otp/start?${q.toString()}">Email 驗證碼登入</a>
+  </div>
   <p class="links"><a href="/oauth/forgot">忘記密碼</a> · <a href="/oauth/register">建立帳戶</a></p>
-  <p class="hint">Issuer：${escapeHtml(authIssuer())}</p>
+  <p class="hint">Issuer：${escapeHtml(authIssuer())} · 密碼登入仍保留</p>
 </main>
 </body></html>`;
 }

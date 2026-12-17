@@ -110,3 +110,42 @@ curl -sS -o /dev/null -w '%{http_code}' \
 ```
 
 瀏覽器：checkemail `/auth/login` → `/auth/start` 應 302 到 `https://auth.sendemail.ai/oauth/authorize?...`。
+
+## Wave E — Auth factors（Google OIDC＋Email OTP）
+
+**決策：** 不引入 Auth0。在既有 `global_auth` 閘道上直連 Google OIDC＋輕量 Email OTP；**保留密碼登入**；**不置換** `ga_session`／`ce_session`。
+
+| 路徑 | 說明 |
+|------|------|
+| `GET /oauth/google/start` | 帶齊 authorize query → Google |
+| `GET /oauth/google/callback` | 交換 code → Account Linking → 設 `ga_session` → 回 `/oauth/authorize` |
+| `GET\|POST /oauth/otp/start` | 對**既有** active 用戶寄 6 位碼（不枚舉） |
+| `POST /oauth/otp/verify` | 驗證碼 → `ga_session` → 回 authorize |
+| `GET /oauth/rp/factors` | RP client credentials 查已連結 provider |
+
+DDL：`api/sql/global_auth_wave_e_factors.sql`（`oauth_accounts`／`oauth_link_pending`）。
+
+環境（API `.env`，勿入 Git）：
+
+- `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET`
+- 可選 `GOOGLE_OIDC_REDIRECT_URI`（預設 `{AUTH_ISSUER}/oauth/google/callback`）
+
+Google 控制台 redirect 須含：`https://auth.sendemail.ai/oauth/google/callback`。  
+缺密鑰時 Google 入口回 **503**；OTP／密碼仍可用。
+
+### Account Linking（防搶註）
+
+1. `provider+provider_user_id` 已連結 → 直接登入該用戶。  
+2. Email 已有帳戶：**僅**當 social `email_verified` 才連結並登入；否則要求 OTP 證明擁有權。  
+3. Email 尚無帳戶：**僅** verified social 可建戶並連結。  
+4. 禁止未驗證 social 併入既有密碼戶（pre-account takeover）。
+
+### 三層 front-channel 登出
+
+| 層 | Cookie／狀態 | 清除方式 |
+|----|--------------|----------|
+| 1 Product | `ce_session`（checkemail） | `GET /auth/logout` 先清 |
+| 2 Gateway | `ga_session`（auth.sendemail.ai） | 302 → `GET /oauth/logout?client_id&post_logout_redirect_uri` |
+| 3 IdP（Google） | Google 瀏覽器 session | **本波不強制** RP-initiated Google logout；下次「使用 Google」仍可能略過帳密（可接受） |
+
+密碼變更／停用仍刪 `global_auth.sessions`（既有行為）。
