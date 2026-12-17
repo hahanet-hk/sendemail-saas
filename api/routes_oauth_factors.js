@@ -14,7 +14,11 @@ import {
   readGoogleOidcConfig,
 } from './domains/oauth/google_oidc.js';
 import { requestLoginOtp, verifyLoginOtp } from './domains/oauth/otp_login.js';
-import { resolveSocialLogin, storeLinkPending } from './domains/oauth/social_login.js';
+import {
+  resolveSocialLogin,
+  storeLinkPending,
+  completePendingLinkAfterOtp,
+} from './domains/oauth/social_login.js';
 
 const urlencoded = express.urlencoded({ extended: false });
 
@@ -205,7 +209,7 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
 <body><main>
   <h1>需證明信箱擁有權</h1>
   <p>此 Google 帳戶的 Email 尚未驗證，或需 OTP 才能連結既有帳戶（防搶註／pre-account takeover）。</p>
-  <p>請用同一 Email 完成驗證碼登入後再試 Google。</p>
+  <p>請用<strong>同一 Email</strong>完成驗證碼；成功後系統會自動連結此 Google 因素並登入（無需再走一次 Google）。</p>
   <p><a href="/oauth/otp/start?${escapeHtml(qs)}&email=${encodeURIComponent(profile.email)}">前往 Email 驗證碼</a></p>
 </main></body></html>`);
       }
@@ -283,6 +287,11 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
         })
       );
     }
+    // If Google (or other) left a pending link for this email, attach after ownership proof.
+    await completePendingLinkAfterOtp(pool, {
+      email,
+      userId: verified.user.id,
+    }).catch(() => ({ linked: false }));
     return finishGatewayLogin(pool, req, res, verified.user, query);
   });
 

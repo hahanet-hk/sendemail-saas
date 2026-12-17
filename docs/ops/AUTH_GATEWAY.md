@@ -136,9 +136,10 @@ Google 控制台 redirect 須含：`https://auth.sendemail.ai/oauth/google/callb
 ### Account Linking（防搶註）
 
 1. `provider+provider_user_id` 已連結 → 直接登入該用戶。  
-2. Email 已有帳戶：**僅**當 social `email_verified` 才連結並登入；否則要求 OTP 證明擁有權。  
+2. Email 已有帳戶：**僅**當 social `email_verified` 才連結並登入；否則寫入 `oauth_link_pending` 並要求 OTP。  
 3. Email 尚無帳戶：**僅** verified social 可建戶並連結。  
-4. 禁止未驗證 social 併入既有密碼戶（pre-account takeover）。
+4. 禁止未驗證 social 併入既有密碼戶（pre-account takeover）。  
+5. OTP 驗證成功後：若該 Email 有未過期 pending → `consume`＋`linkOauthAccount`（同一 session 完成連結，不必再走 Google）。
 
 ### 三層 front-channel 登出
 

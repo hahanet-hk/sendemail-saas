@@ -158,3 +158,34 @@ export async function consumeLinkPending(pool, rawToken) {
   ]);
   return rows[0];
 }
+
+/**
+ * After OTP proves email ownership: consume newest unused pending for that email
+ * and link provider → userId (idempotent INSERT IGNORE).
+ */
+export async function completePendingLinkAfterOtp(pool, { email, userId }) {
+  const norm = normalizeEmail(email);
+  if (!norm || !userId) return { linked: false };
+  const [rows] = await pool.query(
+    `SELECT * FROM global_auth.oauth_link_pending
+     WHERE email = ? AND used_at IS NULL AND expires_at > NOW()
+     ORDER BY id DESC LIMIT 1`,
+    [norm]
+  );
+  if (!rows.length) return { linked: false };
+  const pending = rows[0];
+  await pool.query('UPDATE global_auth.oauth_link_pending SET used_at = NOW() WHERE id = ?', [
+    pending.id,
+  ]);
+  await linkOauthAccount(pool, {
+    userId,
+    provider: pending.provider,
+    providerUserId: pending.provider_user_id,
+    email: norm,
+  });
+  return {
+    linked: true,
+    provider: pending.provider,
+    provider_user_id: pending.provider_user_id,
+  };
+}
