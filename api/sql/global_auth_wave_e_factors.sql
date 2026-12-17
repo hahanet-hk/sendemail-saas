@@ -13,6 +13,18 @@ CREATE TABLE IF NOT EXISTS global_auth.oauth_accounts (
   CONSTRAINT fk_oauth_accounts_user FOREIGN KEY (user_id) REFERENCES global_auth.users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Existing prod table may lack email (pre-Wave E).
+SET @col_exists := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = 'global_auth' AND TABLE_NAME = 'oauth_accounts' AND COLUMN_NAME = 'email'
+);
+SET @ddl := IF(@col_exists = 0,
+  'ALTER TABLE global_auth.oauth_accounts ADD COLUMN email VARCHAR(255) NULL AFTER provider_user_id',
+  'SELECT 1');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
 -- Optional pending social login when email ownership not yet proven (OTP step).
 CREATE TABLE IF NOT EXISTS global_auth.oauth_link_pending (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
