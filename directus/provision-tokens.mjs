@@ -234,9 +234,9 @@ async function ensurePublishFlow(token) {
     `/operations?filter=${encodeURIComponent(JSON.stringify({ flow: { _eq: flow.id } }))}&limit=-1`,
     { token },
   );
-  const hasWebhook = (ops.data || []).some((o) => o.type === 'request');
-  if (!hasWebhook) {
-    const op = await req('POST', '/operations', {
+  let webhook = (ops.data || []).find((o) => o.type === 'request' && o.key === 'revalidate_next');
+  if (!webhook) {
+    const created = await req('POST', '/operations', {
       token,
       body: {
         name: 'Revalidate Next cache',
@@ -258,13 +258,47 @@ async function ensurePublishFlow(token) {
         flow: flow.id,
       },
     });
-    await req('PATCH', `/flows/${flow.id}`, {
-      token,
-      body: { operation: op.data.id },
-    });
+    webhook = created.data;
     console.log('Attached webhook operation to Flow.');
-    console.log('HUMAN: add condition so only status=published triggers (draft saves must not clear live).');
   }
+
+  let condition = (ops.data || []).find((o) => o.type === 'condition' && o.key === 'only_published');
+  const conditionOpts = {
+    filter: {
+      $trigger: {
+        payload: {
+          status: { _eq: 'published' },
+        },
+      },
+    },
+  };
+  if (!condition) {
+    const created = await req('POST', '/operations', {
+      token,
+      body: {
+        name: 'Only when published',
+        key: 'only_published',
+        type: 'condition',
+        position_x: 1,
+        position_y: 1,
+        options: conditionOpts,
+        resolve: webhook.id,
+        reject: null,
+        flow: flow.id,
+      },
+    });
+    condition = created.data;
+    console.log('Attached published-only condition before webhook.');
+  } else {
+    await req('PATCH', `/operations/${condition.id}`, {
+      token,
+      body: { options: conditionOpts, resolve: webhook.id, reject: null },
+    });
+  }
+  await req('PATCH', `/flows/${flow.id}`, {
+    token,
+    body: { operation: condition.id, status: 'active' },
+  });
 }
 
 async function main() {

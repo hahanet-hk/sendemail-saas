@@ -64,7 +64,16 @@ docker compose up -d sendemail-web   # pick up tokens; no rebuild required for t
 
 This creates **Public Reader** / **Preview Reader** policies (published-only vs draft+published), writes `DIRECTUS_READ_TOKEN` / `DIRECTUS_PREVIEW_TOKEN` into `.env`, and attaches a pages→`/api/revalidate` Flow.
 
-**Still tighten in admin:** Flow condition so only `status = published` fires (draft saves must not clear live cache). Grant Editor collection permissions if editors will use the app UI.
+After tokens (or anytime on a running instance):
+
+```bash
+export DIRECTUS_URL=http://127.0.0.1:8055
+export DIRECTUS_ADMIN_EMAIL=...
+export DIRECTUS_ADMIN_PASSWORD=...
+node directus/harden-local.mjs
+```
+
+This adds Flow condition **Only when published** (`status = published` → then revalidate webhook) and grants **Editor Policy** CRUD on marketing collections (no schema/tokens). Reader policies are left unchanged.
 
 ### Roles (reference)
 
