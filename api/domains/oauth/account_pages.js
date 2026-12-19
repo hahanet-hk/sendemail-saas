@@ -1,12 +1,29 @@
 import { escapeHtml as esc } from './html.js';
 import { accountFormHiddenFieldsHtml } from './account_form_context.js';
 
-const SHELL_CSS = `
-  :root { color-scheme: light; --ink:#142033; --muted:#5b6b7c; --bg:#eef3f8; --card:#fff; --accent:#0f6a6a; --line:#d5deea; }
+const DEFAULT_LOOK = {
+  brand: 'SendEmail Auth',
+  accent: '#0f6a6a',
+  ink: '#142033',
+  muted: '#5b6b7c',
+  line: '#d5deea',
+  pageBg:
+    'radial-gradient(900px 500px at 85% 0%,rgba(15,106,106,.18),transparent),linear-gradient(165deg,#e8eef5,#f4f7fb 45%,#dde7f0)',
+  passwordStoreHint: '需驗證目前密碼。變更只寫入 SendEmail 身分庫（global_auth）。',
+  forgotSub: '重設 SendEmail／CheckEmail 共用帳戶密碼',
+  registerSub: '建立 CheckEmail／SendEmail 共用帳戶',
+};
+
+function lookOf(look) {
+  return { ...DEFAULT_LOOK, ...(look || {}) };
+}
+
+function shellCss(look) {
+  const L = lookOf(look);
+  return `
+  :root { color-scheme: light; --ink:${L.ink}; --muted:${L.muted}; --card:#fff; --accent:${L.accent}; --line:${L.line}; }
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;font-family:"Segoe UI",system-ui,sans-serif;background:
-    radial-gradient(900px 500px at 85% 0%,rgba(15,106,106,.18),transparent),
-    linear-gradient(165deg,#e8eef5,#f4f7fb 45%,#dde7f0);color:var(--ink);display:grid;place-items:center;padding:24px}
+  body{margin:0;min-height:100vh;font-family:"Segoe UI",system-ui,sans-serif;background:${L.pageBg};color:var(--ink);display:grid;place-items:center;padding:24px}
   main{width:min(420px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px;box-shadow:0 22px 48px rgba(20,32,51,.1)}
   .brand{font-size:1.55rem;font-weight:700;letter-spacing:-.02em;margin:0 0 4px}
   .sub{margin:0 0 20px;color:var(--muted);font-size:.95rem;line-height:1.45}
@@ -19,14 +36,16 @@ const SHELL_CSS = `
   .meta{margin:0 0 14px;font-size:.9rem;color:var(--muted)}
   a{color:var(--accent)}
 `;
+}
 
-export function accountShell({ title, brand, sub, body, error = '', info = '' }) {
+export function accountShell({ title, brand, sub, body, error = '', info = '', look }) {
+  const L = lookOf(look);
   return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
-<style>${SHELL_CSS}</style></head><body>
+<style>${shellCss(L)}</style></head><body>
 <main>
-  <p class="brand">${esc(brand)}</p>
+  <p class="brand">${esc(brand || L.brand)}</p>
   <p class="sub">${esc(sub)}</p>
   ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
   ${info ? `<p class="ok" role="status">${esc(info)}</p>` : ''}
@@ -43,7 +62,9 @@ export function changePasswordForm({
   requireEmail = false,
   error = '',
   info = '',
+  look,
 }) {
+  const L = lookOf(look);
   const emailBlock = requireEmail
     ? `<label for="email">Email</label>
     <input id="email" name="email" type="email" required autocomplete="username" value="${esc(email)}">`
@@ -61,18 +82,20 @@ export function changePasswordForm({
     <input id="confirm_password" name="confirm_password" type="password" required minlength="8" autocomplete="new-password">
     <button type="submit">更新密碼</button>
   </form>
-  <p class="hint">需驗證目前密碼。變更只寫入 SendEmail 身分庫（global_auth）。</p>`;
+  <p class="hint">${esc(L.passwordStoreHint)}</p>`;
   return accountShell({
     title: '變更密碼',
-    brand: 'SendEmail Auth',
+    brand: L.brand,
     sub: '安全變更帳戶密碼',
     body,
     error,
     info,
+    look: L,
   });
 }
 
-export function forgotForm({ action, clientId = '', returnTo = '', error = '', info = '' }) {
+export function forgotForm({ action, clientId = '', returnTo = '', error = '', info = '', look }) {
+  const L = lookOf(look);
   const body = `
   <form method="post" action="${esc(action)}" autocomplete="on">
     ${accountFormHiddenFieldsHtml(esc, { clientId, returnTo })}
@@ -83,15 +106,17 @@ export function forgotForm({ action, clientId = '', returnTo = '', error = '', i
   <p class="hint">若該 Email 有帳戶，我們會寄出重設連結（不會洩漏帳戶是否存在）。</p>`;
   return accountShell({
     title: '忘記密碼',
-    brand: 'SendEmail Auth',
-    sub: '重設 SendEmail／CheckEmail 共用帳戶密碼',
+    brand: L.brand,
+    sub: L.forgotSub,
     body,
     error,
     info,
+    look: L,
   });
 }
 
-export function resetForm({ action, token, error = '', info = '' }) {
+export function resetForm({ action, token, error = '', info = '', look }) {
+  const L = lookOf(look);
   const body = `
   <form method="post" action="${esc(action)}" autocomplete="on">
     <input type="hidden" name="token" value="${esc(token)}">
@@ -103,11 +128,12 @@ export function resetForm({ action, token, error = '', info = '' }) {
   </form>`;
   return accountShell({
     title: '重設密碼',
-    brand: 'SendEmail Auth',
+    brand: L.brand,
     sub: '用郵件連結設定新密碼',
     body,
     error,
     info,
+    look: L,
   });
 }
 
@@ -121,7 +147,9 @@ export function registerForm({
   error = '',
   info = '',
   requireInvite = false,
+  look,
 }) {
+  const L = lookOf(look);
   const inviteBlock = requireInvite
     ? `<label for="invite_code">邀請碼</label>
     <input id="invite_code" name="invite_code" type="text" required autocomplete="off">`
@@ -144,10 +172,11 @@ export function registerForm({
   <p class="hint">建立後請回到 CheckEmail 用「登入現有帳戶」進入系統。密碼存於同一身分庫。</p>`;
   return accountShell({
     title: '建立帳戶',
-    brand: 'SendEmail Auth',
-    sub: '建立 CheckEmail／SendEmail 共用帳戶',
+    brand: L.brand,
+    sub: L.registerSub,
     body,
     error,
     info,
+    look: L,
   });
 }

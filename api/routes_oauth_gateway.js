@@ -3,7 +3,6 @@ import express from 'express';
 import { verifyPassword } from './auth.js';
 import { insertSession } from './domains/auth/session.js';
 import {
-  authIssuer,
   loadActiveClient,
   isRedirectAllowed,
   isPostLogoutRedirectAllowed,
@@ -16,6 +15,7 @@ import {
   clearGatewaySession,
 } from './domains/oauth/index.js';
 import { escapeHtml } from './domains/oauth/html.js';
+import { gatewayBrandForRequest, requestIssuer } from './domains/oauth/request_brand.js';
 
 const urlencoded = express.urlencoded({ extended: false });
 
@@ -31,7 +31,8 @@ function oauthErrorPage(res, status, title, detail) {
 </style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`);
 }
 
-function loginPage({ query, error = '' }) {
+function loginPage({ query, error = '', look }) {
+  const L = look || gatewayBrandForRequest({ headers: {} });
   const q = new URLSearchParams();
   for (const k of [
     'client_id',
@@ -48,13 +49,12 @@ function loginPage({ query, error = '' }) {
   const action = `/oauth/login?${q.toString()}`;
   return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SendEmail Auth</title>
+<title>${escapeHtml(L.loginTitle)}</title>
 <style>
-  :root { color-scheme: light; --ink:#142033; --muted:#5b6b7c; --bg:#eef3f8; --card:#fff; --accent:#0f6a6a; --line:#d5deea; }
+  :root { color-scheme: light; --ink:${L.ink}; --muted:${L.muted}; --bg:#eef3f8; --card:#fff; --accent:${L.accent}; --line:${L.line}; }
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;font-family:"Segoe UI",system-ui,sans-serif;background:
-    radial-gradient(900px 500px at 85% 0%,rgba(15,106,106,.18),transparent),
-    linear-gradient(165deg,#e8eef5,#f4f7fb 45%,#dde7f0);color:var(--ink);display:grid;place-items:center;padding:24px}
+    ${L.pageBg};color:var(--ink);display:grid;place-items:center;padding:24px}
   main{width:min(420px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px;box-shadow:0 22px 48px rgba(20,32,51,.1)}
   .brand{font-size:1.55rem;font-weight:700;letter-spacing:-.02em;margin:0 0 4px}
   .sub{margin:0 0 20px;color:var(--muted);font-size:.95rem;line-height:1.45}
@@ -71,8 +71,8 @@ function loginPage({ query, error = '' }) {
   .or{margin:14px 0 0;text-align:center;color:var(--muted);font-size:.8rem}
 </style></head><body>
 <main>
-  <p class="brand">SendEmail Auth</p>
-  <p class="sub">登入以授權應用程式存取你的 SendEmail 帳號。</p>
+  <p class="brand">${escapeHtml(L.brand)}</p>
+  <p class="sub">${escapeHtml(L.loginSub)}</p>
   ${error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : ''}
   <form method="post" action="${escapeHtml(action)}" autocomplete="on">
     <label for="email">Email</label>
@@ -87,7 +87,7 @@ function loginPage({ query, error = '' }) {
     <a href="/oauth/otp/start?${q.toString()}">Email 驗證碼登入</a>
   </div>
   <p class="links"><a href="/oauth/forgot">忘記密碼</a> · <a href="/oauth/register">建立帳戶</a></p>
-  <p class="hint">Issuer：${escapeHtml(authIssuer())} · 密碼登入仍保留</p>
+  <p class="hint">Issuer：${escapeHtml(L.issuer)} · 密碼登入仍保留</p>
 </main>
 </body></html>`;
 }
@@ -122,8 +122,8 @@ function oauthTokenError(res, status, error, description) {
  * GET|POST /oauth/logout, GET /.well-known/openid-configuration
  */
 export function registerOauthGatewayRoutes(app, pool, redisConnection) {
-  app.get('/.well-known/openid-configuration', (_req, res) => {
-    const issuer = authIssuer();
+  app.get('/.well-known/openid-configuration', (req, res) => {
+    const issuer = requestIssuer(req);
     res.json({
       issuer,
       authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -169,7 +169,7 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
     const user = forceLogin ? null : await loadGatewayUser(pool, req);
     if (!user) {
       if (forceLogin) clearGatewaySessionCookie(res);
-      return res.type('html').send(loginPage({ query: req.query }));
+      return res.type('html').send(loginPage({ query: req.query, look: gatewayBrandForRequest(req) }));
     }
 
     const code = await issueAuthorizationCode(pool, {
@@ -210,10 +210,10 @@ export function registerOauthGatewayRoutes(app, pool, redisConnection) {
       [email]
     );
     if (!rows.length || !verifyPassword(password, rows[0].password_hash)) {
-      return res.status(401).type('html').send(loginPage({ query, error: 'Email 或密碼錯誤' }));
+      return res.status(401).type('html').send(loginPage({ query, error: 'Email 或密碼錯誤', look: gatewayBrandForRequest(req) }));
     }
     if (rows[0].status !== 'active') {
-      return res.status(403).type('html').send(loginPage({ query, error: '帳號已停用' }));
+      return res.status(403).type('html').send(loginPage({ query, error: '帳號已停用', look: gatewayBrandForRequest(req) }));
     }
 
     const sessionToken = await insertSession(pool, rows[0].id, req);

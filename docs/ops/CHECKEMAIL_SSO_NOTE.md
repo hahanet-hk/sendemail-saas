@@ -1,4 +1,4 @@
-# Checkemail ↔ auth.sendemail.ai（SSO 設定摘記）
+# Checkemail ↔ auth.checkemail.ai（SSO 設定摘記）
 
 給 checkemail 維運／開發：產品登入走 SendEmail 中央閘道，**不要**再指向 Auth0。
 
@@ -6,7 +6,7 @@
 
 | 鍵 | 說明 |
 |----|------|
-| `SSO_AUTH_URL` | Issuer 基底，固定 `https://auth.sendemail.ai`（無 path） |
+| `SSO_AUTH_URL` | Issuer 基底，正式 `https://auth.checkemail.ai`（無 path）。舊網址 `https://auth.sendemail.ai` 仍可由閘道服務 |
 | `SSO_CLIENT_ID` | 閘道登記值，預設／建議 `checkemail_web` |
 | `SSO_CLIENT_SECRET` | 閘道簽發；從 sendemail `ops/secrets/checkemail-oauth-client.env` 複製 |
 | `SSO_REDIRECT_URI` | 本機 `http://127.0.0.1:3001/auth/callback`；正式 `https://checkemail.ai/auth/callback` |

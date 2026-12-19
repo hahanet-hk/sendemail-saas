@@ -14,7 +14,7 @@ export function mintOtpCode() {
 /**
  * Issue OTP for an existing active user. Always returns ok shape (no email enumeration).
  */
-export async function requestLoginOtp(pool, dispatchQueue, { email, ipKey, hit }) {
+export async function requestLoginOtp(pool, dispatchQueue, { email, ipKey, hit, subject }) {
   const norm = normalizeEmail(email);
   if (!norm || !norm.includes('@')) {
     return { ok: false, error: 'INVALID_EMAIL' };
@@ -41,7 +41,7 @@ export async function requestLoginOtp(pool, dispatchQueue, { email, ipKey, hit }
     );
     await sendDogfoodEmail(pool, dispatchQueue, {
       to: users[0].email,
-      subject: 'Your SendEmail Auth login code',
+      subject: subject || 'Your SendEmail Auth login code',
       htmlBody: `你的登入驗證碼（${OTP_TTL_MIN} 分鐘內有效）：<strong>${code}</strong>`,
       textBody: `你的登入驗證碼（${OTP_TTL_MIN} 分鐘內有效）：${code}`,
     }).catch(() => {});

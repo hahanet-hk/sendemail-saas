@@ -1,12 +1,19 @@
 import crypto from 'node:crypto';
 import { authIssuer } from './index.js';
 
-export function readGoogleOidcConfig(env = process.env) {
+export function readGoogleOidcConfig(env = process.env, issuer = authIssuer()) {
   const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
-  const redirectUri =
-    String(env.GOOGLE_OIDC_REDIRECT_URI || '').trim() ||
-    `${authIssuer()}/oauth/google/callback`;
+  const fallback = `${String(issuer || authIssuer()).replace(/\/$/, '')}/oauth/google/callback`;
+  const override = String(env.GOOGLE_OIDC_REDIRECT_URI || '').trim();
+  let redirectUri = fallback;
+  if (override) {
+    try {
+      if (new URL(override).origin === new URL(fallback).origin) redirectUri = override;
+    } catch {
+      redirectUri = fallback;
+    }
+  }
   return {
     configured: Boolean(clientId && clientSecret),
     clientId,

@@ -5,7 +5,6 @@ import { insertSession } from './domains/auth/session.js';
 import { registerAccount } from './domains/auth/register.js';
 import { issueAuthToken, sendDogfoodEmail } from './lib/dogfood_mailer.js';
 import {
-  authIssuer,
   loadActiveClient,
   loadGatewayUser,
   setGatewaySessionCookie,
@@ -27,6 +26,7 @@ import {
   REGISTER_FAILURE_MESSAGE,
 } from './domains/oauth/account_pages.js';
 import { escapeHtml } from './domains/oauth/html.js';
+import { gatewayBrandForRequest, requestIssuer } from './domains/oauth/request_brand.js';
 
 const urlencoded = express.urlencoded({ extended: false });
 
@@ -72,15 +72,26 @@ async function resolveReturnTo(pool, req) {
   return { client, clientId, returnTo };
 }
 
-function successPage({ title, message, returnTo }) {
+function successPage({ title, message, returnTo, look }) {
   const link = returnTo
     ? `<p class="hint"><a href="${escapeHtml(returnTo)}">返回應用程式</a></p>`
     : '';
   return accountShell({
     title,
-    brand: 'SendEmail Auth',
+    brand: look?.brand,
     sub: title,
     body: `<p class="ok" role="status">${escapeHtml(message)}</p>${link}`,
+    look,
+  });
+}
+
+function invalidReturnPage(look) {
+  return accountShell({
+    title: '參數無效',
+    brand: look.brand,
+    sub: 'return_to 未白名單',
+    body: '<p class="err">return_to 必須與 OAuth redirect 同 origin，且路徑為 /、/auth/login 或 /auth/start。</p>',
+    look,
   });
 }
 
@@ -107,12 +118,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
     if (invalid) {
       return res.status(400).type('html').send(
-        accountShell({
-          title: '參數無效',
-          brand: 'SendEmail Auth',
-          sub: 'return_to 未白名單',
-          body: '<p class="err">return_to 必須與 OAuth redirect 同 origin，且路徑為 /、/auth/login 或 /auth/start。</p>',
-        })
+        invalidReturnPage(gatewayBrandForRequest(req))
       );
     }
     const cid = clientId || queryClientId(req);
@@ -126,6 +132,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           email: user.email || '',
           returnTo,
           requireEmail: false,
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -136,6 +143,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         email: '',
         returnTo,
         requireEmail: true,
+        look: gatewayBrandForRequest(req),
       })
     );
   });
@@ -155,6 +163,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           returnTo: returnToRawEarly,
           requireEmail: true,
           error: '嘗試次數過多，請稍後再試',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -163,12 +172,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const cid = clientId || cidEarly;
     if (invalid) {
       return res.status(400).type('html').send(
-        accountShell({
-          title: '參數無效',
-          brand: 'SendEmail Auth',
-          sub: 'return_to 未白名單',
-          body: '<p class="err">return_to 未白名單。</p>',
-        })
+        invalidReturnPage(gatewayBrandForRequest(req))
       );
     }
 
@@ -193,6 +197,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           email: opts.email ?? '',
           requireEmail: opts.requireEmail ?? !sessionUser,
           error,
+          look: gatewayBrandForRequest(req),
         })
       );
     };
@@ -257,6 +262,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         title: '密碼已更新',
         message: '密碼已更新。其他裝置上的閘道工作階段已失效。',
         returnTo: '',
+        look: gatewayBrandForRequest(req),
       })
     );
   });
@@ -266,17 +272,12 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
     if (invalid) {
       return res.status(400).type('html').send(
-        accountShell({
-          title: '參數無效',
-          brand: 'SendEmail Auth',
-          sub: 'return_to 未白名單',
-          body: '<p class="err">return_to 未白名單。</p>',
-        })
+        invalidReturnPage(gatewayBrandForRequest(req))
       );
     }
     const cid = clientId || queryClientId(req);
     const action = buildAccountAction('/oauth/forgot', { clientId: cid, returnTo });
-    return res.type('html').send(forgotForm({ action, clientId: cid, returnTo }));
+    return res.type('html').send(forgotForm({ action, clientId: cid, returnTo, look: gatewayBrandForRequest(req) }));
   });
 
   app.post('/oauth/forgot', urlencoded, async (req, res) => {
@@ -293,6 +294,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           clientId: cidEarly,
           returnTo: returnToRawEarly,
           error: '嘗試次數過多，請稍後再試',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -300,12 +302,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const cid = clientId || cidEarly;
     if (invalid) {
       return res.status(400).type('html').send(
-        accountShell({
-          title: '參數無效',
-          brand: 'SendEmail Auth',
-          sub: 'return_to 未白名單',
-          body: '<p class="err">return_to 未白名單。</p>',
-        })
+        invalidReturnPage(gatewayBrandForRequest(req))
       );
     }
     const action = buildAccountAction('/oauth/forgot', { clientId: cid, returnTo });
@@ -314,7 +311,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
       return res
         .status(400)
         .type('html')
-        .send(forgotForm({ action, clientId: cid, returnTo, error: parsed.error }));
+        .send(forgotForm({ action, clientId: cid, returnTo, error: parsed.error, look: gatewayBrandForRequest(req) }));
     }
 
     const [u] = await pool.query(
@@ -327,10 +324,11 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         email: u[0].email,
         purpose: 'password_reset',
       });
-      const resetUrl = `${authIssuer()}/oauth/reset?token=${encodeURIComponent(tok)}`;
+      const look = gatewayBrandForRequest(req);
+      const resetUrl = `${requestIssuer(req)}/oauth/reset?token=${encodeURIComponent(tok)}`;
       await sendDogfoodEmail(pool, dispatchQueue, {
         to: u[0].email,
-        subject: 'Reset your SendEmail.ai password',
+        subject: look.resetSubject,
         htmlBody: `重設密碼連結（30 分鐘內有效）：<a href="${resetUrl}">${resetUrl}</a>`,
       }).catch(() => {});
     }
@@ -341,6 +339,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         clientId: cid,
         returnTo,
         info: '若該 Email 有帳戶，重設連結已寄出。請檢查收件匣。',
+        look: gatewayBrandForRequest(req),
       })
     );
   });
@@ -352,13 +351,14 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
       return res.status(400).type('html').send(
         accountShell({
           title: '連結無效',
-          brand: 'SendEmail Auth',
+          brand: gatewayBrandForRequest(req).brand,
           sub: '缺少重設 token',
           body: '<p class="err">請使用郵件中的完整連結。</p>',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
-    return res.type('html').send(resetForm({ action: '/oauth/reset', token }));
+    return res.type('html').send(resetForm({ action: '/oauth/reset', token, look: gatewayBrandForRequest(req) }));
   });
 
   app.post('/oauth/reset', urlencoded, async (req, res) => {
@@ -369,6 +369,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           action: '/oauth/reset',
           token: String(req.body?.token || ''),
           error: '嘗試次數過多，請稍後再試',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -379,9 +380,10 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
       return res.status(400).type('html').send(
         accountShell({
           title: '連結無效',
-          brand: 'SendEmail Auth',
+          brand: gatewayBrandForRequest(req).brand,
           sub: '缺少重設 token',
           body: '<p class="err">請使用郵件中的完整連結。</p>',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -394,6 +396,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
             newPassword !== confirmPassword
               ? '兩次輸入的新密碼不一致'
               : `新密碼至少 ${MIN_PASSWORD_LENGTH} 個字元`,
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -407,6 +410,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           action: '/oauth/reset',
           token,
           error: '重設連結無效或已過期',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -423,6 +427,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         title: '密碼已重設',
         message: '密碼已更新，請回到應用程式重新登入。',
         returnTo: '',
+        look: gatewayBrandForRequest(req),
       })
     );
   });
@@ -432,12 +437,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const { returnTo, clientId, invalid } = await resolveReturnTo(pool, req);
     if (invalid) {
       return res.status(400).type('html').send(
-        accountShell({
-          title: '參數無效',
-          brand: 'SendEmail Auth',
-          sub: 'return_to 未白名單',
-          body: '<p class="err">return_to 未白名單。</p>',
-        })
+        invalidReturnPage(gatewayBrandForRequest(req))
       );
     }
     const cid = clientId || queryClientId(req);
@@ -448,6 +448,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
         clientId: cid,
         returnTo,
         requireInvite: Boolean(process.env.BETA_INVITE_CODE),
+        look: gatewayBrandForRequest(req),
       })
     );
   });
@@ -466,6 +467,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           clientId: cidEarly,
           returnTo: returnToRawEarly,
           error: '嘗試次數過多，請稍後再試',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -473,12 +475,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
     const cid = clientId || cidEarly;
     if (invalid) {
       return res.status(400).type('html').send(
-        accountShell({
-          title: '參數無效',
-          brand: 'SendEmail Auth',
-          sub: 'return_to 未白名單',
-          body: '<p class="err">return_to 未白名單。</p>',
-        })
+        invalidReturnPage(gatewayBrandForRequest(req))
       );
     }
     const action = buildAccountAction('/oauth/register', { clientId: cid, returnTo });
@@ -493,6 +490,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           returnTo,
           requireInvite,
           error: '目前為邀請制，請提供有效邀請碼或聯絡管理員。',
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -511,6 +509,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           returnTo,
           requireInvite,
           error: parsed.error,
+          look: gatewayBrandForRequest(req),
         })
       );
     }
@@ -530,6 +529,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           title: '帳戶已建立',
           message: '帳戶已建立。請回到 CheckEmail 點「登入現有帳戶」。',
           returnTo: '',
+          look: gatewayBrandForRequest(req),
         })
       );
     } catch {
@@ -541,6 +541,7 @@ export function registerOauthAccountRoutes(app, pool, redisConnection, dispatchQ
           returnTo,
           requireInvite,
           error: REGISTER_FAILURE_MESSAGE,
+          look: gatewayBrandForRequest(req),
         })
       );
     }

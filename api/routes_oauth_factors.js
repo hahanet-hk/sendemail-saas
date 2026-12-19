@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { insertSession } from './domains/auth/session.js';
 import { escapeHtml } from './domains/oauth/html.js';
+import { gatewayBrandForRequest, requestIssuer } from './domains/oauth/request_brand.js';
 import {
   isRedirectAllowed,
   loadActiveClient,
@@ -63,7 +64,8 @@ function factorsErrorPage(res, status, title, detail) {
 <p><a href="/oauth/authorize">返回登入</a></p></main></body></html>`);
 }
 
-function otpPage({ query, error = '', info = '', email = '' }) {
+function otpPage({ query, error = '', info = '', email = '', look }) {
+  const L = look || gatewayBrandForRequest({ headers: {} });
   const qs = packAuthorizeQuery(query);
   const actionStart = `/oauth/otp/start?${qs}`;
   const actionVerify = `/oauth/otp/verify?${qs}`;
@@ -72,14 +74,16 @@ function otpPage({ query, error = '', info = '', email = '' }) {
 <title>Email 驗證碼登入</title>
 <style>
   body{margin:0;min-height:100vh;font-family:"Segoe UI",system-ui,sans-serif;background:#eef3f8;display:grid;place-items:center;padding:24px}
-  main{width:min(420px,100%);background:#fff;border:1px solid #d5deea;border-radius:16px;padding:28px}
+  main{width:min(420px,100%);background:#fff;border:1px solid ${L.line};border-radius:16px;padding:28px}
+  .brand{font-size:1.35rem;font-weight:700;margin:0 0 8px;color:${L.ink}}
   label{display:block;font-size:.82rem;font-weight:600;margin:0 0 6px}
-  input{width:100%;padding:11px 12px;border:1px solid #d5deea;border-radius:10px;margin-bottom:14px;box-sizing:border-box}
-  button{width:100%;padding:12px;border:0;border-radius:10px;background:#0f6a6a;color:#fff;font-weight:600;cursor:pointer}
+  input{width:100%;padding:11px 12px;border:1px solid ${L.line};border-radius:10px;margin-bottom:14px;box-sizing:border-box}
+  button{width:100%;padding:12px;border:0;border-radius:10px;background:${L.accent};color:#fff;font-weight:600;cursor:pointer}
   .err{background:#fdeceb;color:#8a1f1a;padding:10px;border-radius:10px;margin-bottom:12px}
   .ok{background:#e8f6ef;color:#0d5c3d;padding:10px;border-radius:10px;margin-bottom:12px}
-  a{color:#0f6a6a}
+  a{color:${L.accent}}
 </style></head><body><main>
+  <p class="brand">${escapeHtml(L.brand)}</p>
   <h1>Email 驗證碼</h1>
   <p>僅適用已有帳戶。證明信箱擁有權後建立閘道工作階段（不取代密碼登入）。</p>
   ${error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : ''}
@@ -141,7 +145,7 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
     : null;
 
   app.get('/oauth/google/start', async (req, res) => {
-    const cfg = readGoogleOidcConfig();
+    const cfg = readGoogleOidcConfig(process.env, requestIssuer(req));
     if (!cfg.configured) {
       return factorsErrorPage(
         res,
@@ -166,7 +170,11 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
     }
     pruneStates();
     const state = mintOauthState();
-    googleStates.set(state, { exp: Date.now() + 10 * 60 * 1000, authorizeQuery });
+    googleStates.set(state, {
+      exp: Date.now() + 10 * 60 * 1000,
+      authorizeQuery,
+      redirectUri: cfg.redirectUri,
+    });
     const url = buildGoogleAuthorizeUrl({
       clientId: cfg.clientId,
       redirectUri: cfg.redirectUri,
@@ -177,7 +185,7 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
   });
 
   app.get('/oauth/google/callback', async (req, res) => {
-    const cfg = readGoogleOidcConfig();
+    const cfg = readGoogleOidcConfig(process.env, requestIssuer(req));
     if (!cfg.configured) {
       return factorsErrorPage(res, 503, 'Google 登入未設定', '缺少 Google OIDC 密鑰');
     }
@@ -193,7 +201,10 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
     }
     let profile;
     try {
-      profile = await exchangeGoogleCode(code, cfg);
+      profile = await exchangeGoogleCode(code, {
+        ...cfg,
+        redirectUri: packed.redirectUri || cfg.redirectUri,
+      });
       profile.provider = 'google';
     } catch {
       return factorsErrorPage(res, 401, 'Google 驗證失敗', '無法交換 token 或讀取 userinfo');
@@ -225,7 +236,7 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
   app.get('/oauth/otp/start', (req, res) => {
     const query = { ...req.query };
     const email = String(req.query.email || '');
-    return res.type('html').send(otpPage({ query, email }));
+    return res.type('html').send(otpPage({ query, email, look: gatewayBrandForRequest(req) }));
   });
 
   app.post('/oauth/otp/start', urlencoded, async (req, res) => {
@@ -241,10 +252,12 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
       prompt: req.query.prompt || req.body.prompt || '',
     };
     const email = String(req.body?.email || '');
+    const look = gatewayBrandForRequest(req);
     const result = await requestLoginOtp(pool, dispatchQueue, {
       email,
       ipKey: clientIp(req),
       hit,
+      subject: look.otpSubject,
     });
     if (!result.ok) {
       return res.status(result.error === 'RATE_LIMITED' ? 429 : 400).type('html').send(
@@ -255,11 +268,12 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
             result.error === 'RATE_LIMITED'
               ? '嘗試次數過多，請稍後再試'
               : 'Email 無效',
+          look,
         })
       );
     }
     return res.type('html').send(
-      otpPage({ query, email, info: result.message || '若該 Email 有帳戶，驗證碼已寄出。' })
+      otpPage({ query, email, info: result.message || '若該 Email 有帳戶，驗證碼已寄出。', look })
     );
   });
 
@@ -283,6 +297,7 @@ export function registerOauthFactorRoutes(app, pool, redisConnection, dispatchQu
         otpPage({
           query,
           email,
+          look: gatewayBrandForRequest(req),
           error: verified.error === 'ACCOUNT_DISABLED' ? '帳號已停用' : '驗證碼無效或已過期',
         })
       );

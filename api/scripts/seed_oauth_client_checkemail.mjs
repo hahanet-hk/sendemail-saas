@@ -75,7 +75,7 @@ function writeSecretFile({ clientId, secret, redirects, rotated }) {
   const body = [
     `# Generated ${new Date().toISOString()} (Asia/Hong_Kong local machine clock may differ)`,
     `# DO NOT COMMIT. Used to inject checkemail SSO_* .env values.`,
-    `SSO_AUTH_URL=https://auth.sendemail.ai`,
+    `SSO_AUTH_URL=https://auth.checkemail.ai`,
     `SSO_CLIENT_ID=${clientId}`,
     `SSO_CLIENT_SECRET=${secret}`,
     `# Production redirect (VPS checkemail):`,

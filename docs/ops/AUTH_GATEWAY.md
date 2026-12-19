@@ -1,6 +1,9 @@
-# auth.sendemail.ai OAuth 閘道（維運）
+# OAuth 閘道（維運）
 
-Issuer 基底：`https://auth.sendemail.ai`（**不要**在 `SSO_AUTH_URL` 加 `/oauth/authorize`）。
+Issuer 基底（**不要**在 `SSO_AUTH_URL` 加 `/oauth/authorize`）：
+
+- Checkemail 正式登入：`https://auth.checkemail.ai`（Host 決定品牌與 issuer）
+- 相容舊網址：`https://auth.sendemail.ai`
 
 Checkemail 會自行拼：
 
@@ -20,10 +23,10 @@ Token JSON 必須含：`user_uuid`、`email`、`full_name`（另含標準 `acces
 | 表 | `global_auth.oauth_clients`、`global_auth.oauth_authorization_codes` |
 | Migration | `api/sql/global_auth_oauth_gateway.sql` |
 | Seed | `api/scripts/seed_oauth_client_checkemail.mjs` |
-| Nginx 參考 | `ops/nginx/auth.sendemail.ai.conf` |
+| Nginx 參考 | `ops/nginx/auth.sendemail.ai.conf`、`ops/nginx/auth.checkemail.ai.conf` |
 | 密鑰檔（不進 git） | `ops/secrets/checkemail-oauth-client.env` |
 
-身分仍用 `global_auth.users` / `sessions`。閘道 cookie 名：`ga_session`（host-only，掛在 `auth.sendemail.ai`）。
+身分仍用 `global_auth.users` / `sessions`。閘道 cookie 名：`ga_session`（host-only，掛在來訪的 auth 網域）。`auth.checkemail.ai` 顯示 Checkemail 品牌；`auth.sendemail.ai` 維持 SendEmail Auth。
 
 ## 建立／更新 checkemail client
 
@@ -55,9 +58,17 @@ WHERE client_id = 'checkemail_web';
 
 ## DNS + Nginx + TLS（VPS）
 
+Checkemail 正式網域：
+
+1. **Cloudflare DNS**（`checkemail.ai` zone）：`auth` A → `201.18.217.101`，建議 Proxied。
+2. CloudPanel 反代 `auth.checkemail.ai` → `http://127.0.0.1:8096`，再簽 Let’s Encrypt。
+3. 閘道依 `Host`／`X-Forwarded-Host` 切換 issuer 與品牌；未知 Host 回落 `AUTH_ISSUER`（預設 `https://auth.sendemail.ai`）。
+
+舊 SendEmail 網域（保留相容）：
+
 1. **Cloudflare DNS**（`sendemail.ai` zone）：新增 `auth`  
    - 類型 A → Origin `201.18.217.101`（或與 `www`/`app` 相同代理策略）  
-   - 建議 Proxied（橙雲），與既有站一致  
+   - 建議 Proxied（橙雲），與既有站一致
 2. **CloudPanel 反代站**（推薦）：
 
 ```bash
@@ -82,7 +93,7 @@ clpctl lets-encrypt:install:certificate --domainName=auth.sendemail.ai
 
 | 鍵 | 本機 | VPS／正式 |
 |----|------|-----------|
-| `SSO_AUTH_URL` | `https://auth.sendemail.ai` | 同左 |
+| `SSO_AUTH_URL` | `https://auth.checkemail.ai` | 同左 |
 | `SSO_CLIENT_ID` | `checkemail_web` | 同左 |
 | `SSO_CLIENT_SECRET` | 來自 `ops/secrets/...` | 同左 |
 | `SSO_REDIRECT_URI` | `http://127.0.0.1:3001/auth/callback` | `https://checkemail.ai/auth/callback` |
@@ -102,14 +113,15 @@ docker compose up -d --force-recreate web
 
 ```bash
 # discovery
+curl -sS https://auth.checkemail.ai/.well-known/openid-configuration
 curl -sS https://auth.sendemail.ai/.well-known/openid-configuration
 
 # authorize（未登入應回 HTML 登入頁；錯誤 redirect 應「未白名單」）
 curl -sS -o /dev/null -w '%{http_code}' \
-  'https://auth.sendemail.ai/oauth/authorize?client_id=checkemail_web&redirect_uri=https://checkemail.ai/auth/callback&response_type=code&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
+  'https://auth.checkemail.ai/oauth/authorize?client_id=checkemail_web&redirect_uri=https://checkemail.ai/auth/callback&response_type=code&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
 ```
 
-瀏覽器：checkemail `/auth/login` → `/auth/start` 應 302 到 `https://auth.sendemail.ai/oauth/authorize?...`。
+瀏覽器：checkemail `/auth/login` → `/auth/start` 應 302 到 `https://auth.checkemail.ai/oauth/authorize?...`。
 
 ## Wave E — Auth factors（Google OIDC＋Email OTP）
 
@@ -130,7 +142,7 @@ DDL：`api/sql/global_auth_wave_e_factors.sql`（`oauth_accounts`／`oauth_link_
 - `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET`
 - 可選 `GOOGLE_OIDC_REDIRECT_URI`（預設 `{AUTH_ISSUER}/oauth/google/callback`）
 
-Google 控制台 redirect 須含：`https://auth.sendemail.ai/oauth/google/callback`。  
+Google 控制台 redirect 須含：`https://auth.checkemail.ai/oauth/google/callback` 與 `https://auth.sendemail.ai/oauth/google/callback`。Google 回跳依來訪 Host 組合。
 缺密鑰時 Google 入口回 **503**；OTP／密碼仍可用。
 
 ### Account Linking（防搶註）
