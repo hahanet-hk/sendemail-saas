@@ -1,0 +1,97 @@
+# Intended Directus marketing schema (Directus 11.3.x / MariaDB).
+# Primary apply path for empty instances: node directus/bootstrap.mjs
+# After a live bootstrap, prefer re-exporting with:
+#   docker exec global-directus npx directus schema snapshot ./snapshot.yaml
+# then commit the exported file over this stub so `schema apply` matches production.
+
+version: 1
+directus: 11.3.5
+vendor: mysql
+collections:
+  - collection: languages
+    meta:
+      accountability: all
+      collection: languages
+      icon: translate
+      singleton: false
+    schema:
+      name: languages
+  - collection: pages
+    meta:
+      accountability: all
+      collection: pages
+      icon: article
+      singleton: false
+      display_template: '{{slug}}'
+      archive_field: status
+      archive_value: archived
+      unarchive_value: draft
+    schema:
+      name: pages
+  - collection: pages_translations
+    meta:
+      accountability: all
+      collection: pages_translations
+      hidden: true
+      icon: translate
+    schema:
+      name: pages_translations
+  - collection: pages_blocks
+    meta:
+      accountability: all
+      collection: pages_blocks
+      hidden: true
+      icon: import_export
+    schema:
+      name: pages_blocks
+  - collection: block_hero
+    meta: { accountability: all, collection: block_hero, icon: view_module }
+    schema: { name: block_hero }
+  - collection: block_hero_translations
+    meta: { accountability: all, collection: block_hero_translations, hidden: true, icon: translate }
+    schema: { name: block_hero_translations }
+  - collection: block_columns
+    meta: { accountability: all, collection: block_columns, icon: view_module }
+    schema: { name: block_columns }
+  - collection: block_columns_translations
+    meta: { accountability: all, collection: block_columns_translations, hidden: true, icon: translate }
+    schema: { name: block_columns_translations }
+  - collection: block_richtext
+    meta: { accountability: all, collection: block_richtext, icon: view_module }
+    schema: { name: block_richtext }
+  - collection: block_richtext_translations
+    meta: { accountability: all, collection: block_richtext_translations, hidden: true, icon: translate }
+    schema: { name: block_richtext_translations }
+  - collection: block_faq
+    meta: { accountability: all, collection: block_faq, icon: view_module }
+    schema: { name: block_faq }
+  - collection: block_faq_translations
+    meta: { accountability: all, collection: block_faq_translations, hidden: true, icon: translate }
+    schema: { name: block_faq_translations }
+  - collection: block_cta
+    meta: { accountability: all, collection: block_cta, icon: view_module }
+    schema: { name: block_cta }
+  - collection: block_cta_translations
+    meta: { accountability: all, collection: block_cta_translations, hidden: true, icon: translate }
+    schema: { name: block_cta_translations }
+  - collection: block_pricing
+    meta: { accountability: all, collection: block_pricing, icon: view_module }
+    schema: { name: block_pricing }
+  - collection: block_pricing_translations
+    meta: { accountability: all, collection: block_pricing_translations, hidden: true, icon: translate }
+    schema: { name: block_pricing_translations }
+  - collection: navigation
+    meta: { accountability: all, collection: navigation, icon: menu, singleton: true }
+    schema: { name: navigation }
+  - collection: navigation_translations
+    meta: { accountability: all, collection: navigation_translations, hidden: true, icon: translate }
+    schema: { name: navigation_translations }
+  - collection: site_settings
+    meta: { accountability: all, collection: site_settings, icon: settings, singleton: true }
+    schema: { name: site_settings }
+
+# Field-level detail is applied by bootstrap.mjs. Collections above are the contract:
+# pages.status draft|published, pages.slug unique, pages.translations (SEO),
+# pages.blocks M2A → block_*, each block_* has translations, navigation + site_settings singletons.
+fields: []
+relations: []

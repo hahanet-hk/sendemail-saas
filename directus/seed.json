@@ -1,0 +1,145 @@
+{
+  "languages": [
+    { "code": "en", "name": "English", "direction": "ltr" },
+    { "code": "zh-Hant", "name": "繁體中文", "direction": "ltr" },
+    { "code": "zh-Hans", "name": "简体中文", "direction": "ltr" }
+  ],
+  "site_settings": {
+    "default_locale": "en",
+    "locales": ["en", "zh-Hant", "zh-Hans"],
+    "gtm_container_id": null,
+    "meta_pixel_id": null
+  },
+  "navigation": {
+    "translations": [
+      {
+        "languages_code": "en",
+        "header_links": [
+          { "label": "Home", "href": "/" },
+          { "label": "Features", "href": "/features" },
+          { "label": "Pricing", "href": "/pricing" },
+          { "label": "Security", "href": "/security" },
+          { "label": "Docs", "href": "/docs" }
+        ],
+        "footer_links": [
+          { "label": "Console", "href": "https://app.sendemail.ai" },
+          { "label": "Pricing", "href": "/pricing" }
+        ],
+        "footer_note": "SendEmail.ai — email delivery & automation."
+      }
+    ]
+  },
+  "pages": [
+    {
+      "slug": "home",
+      "status": "published",
+      "seo": {
+        "en": {
+          "seo_title": "SendEmail.ai — Enterprise Email API & Automation",
+          "seo_description": "Pre-verified email delivery with dual-stack SMTP, bounce circuit breakers, and DAG automation."
+        }
+      },
+      "hero": {
+        "en": {
+          "eyebrow": "Email delivery platform",
+          "title": "Send email that arrives",
+          "subtitle": "API-first delivery, bounce protection, and automation for product teams.",
+          "primary_label": "Open console",
+          "primary_href": "https://app.sendemail.ai",
+          "secondary_label": "View pricing",
+          "secondary_href": "/pricing"
+        }
+      }
+    },
+    {
+      "slug": "pricing",
+      "status": "published",
+      "seo": {
+        "en": {
+          "seo_title": "Pricing — SendEmail.ai",
+          "seo_description": "Plans for free, starter, growth, and enterprise email delivery."
+        }
+      },
+      "hero": {
+        "en": {
+          "eyebrow": "Pricing",
+          "title": "Simple plans that scale",
+          "subtitle": "Amounts come from the live currency API; this page only controls layout.",
+          "primary_label": "Start free",
+          "primary_href": "https://app.sendemail.ai",
+          "secondary_label": null,
+          "secondary_href": null
+        }
+      },
+      "pricing": {
+        "en": {
+          "heading": "Choose a plan",
+          "footnote": "Prices update with your selected currency. Enterprise is custom."
+        }
+      }
+    },
+    {
+      "slug": "features",
+      "status": "published",
+      "seo": {
+        "en": {
+          "seo_title": "Features — SendEmail.ai",
+          "seo_description": "Dual-stack SMTP, bounce/FBL circuit breakers, and BullMQ DAG workflows."
+        }
+      },
+      "hero": {
+        "en": {
+          "eyebrow": "Features",
+          "title": "Built for reliable delivery",
+          "subtitle": "Verification-aware sending, reputation guards, and automation.",
+          "primary_label": "Open console",
+          "primary_href": "https://app.sendemail.ai",
+          "secondary_label": "Pricing",
+          "secondary_href": "/pricing"
+        }
+      }
+    },
+    {
+      "slug": "security",
+      "status": "published",
+      "seo": {
+        "en": {
+          "seo_title": "Security — SendEmail.ai",
+          "seo_description": "DKIM, credential vaults, SSRF guards, and hashed API keys."
+        }
+      },
+      "hero": {
+        "en": {
+          "eyebrow": "Security",
+          "title": "Security by default",
+          "subtitle": "Secrets stay in vaults; jobs never carry plaintext credentials.",
+          "primary_label": "Open console",
+          "primary_href": "https://app.sendemail.ai",
+          "secondary_label": null,
+          "secondary_href": null
+        }
+      }
+    },
+    {
+      "slug": "docs",
+      "status": "published",
+      "seo": {
+        "en": {
+          "seo_title": "Docs — SendEmail.ai",
+          "seo_description": "API reference and integration guides for SendEmail.ai."
+        }
+      },
+      "hero": {
+        "en": {
+          "eyebrow": "Documentation",
+          "title": "Integrate in minutes",
+          "subtitle": "Use the console API docs and OpenAPI for authenticated sending.",
+          "primary_label": "Open console",
+          "primary_href": "https://app.sendemail.ai",
+          "secondary_label": null,
+          "secondary_href": null
+        }
+      }
+    }
+  ]
+}

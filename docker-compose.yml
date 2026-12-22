@@ -3,6 +3,13 @@ services:
     build: ./web
     container_name: sendemail-web
     restart: unless-stopped
+    environment:
+      DIRECTUS_URL: ${DIRECTUS_URL}
+      DIRECTUS_READ_TOKEN: ${DIRECTUS_READ_TOKEN}
+      DIRECTUS_PREVIEW_TOKEN: ${DIRECTUS_PREVIEW_TOKEN}
+      CMS_REVALIDATE_SECRET: ${CMS_REVALIDATE_SECRET}
+      CMS_PREVIEW_SECRET: ${CMS_PREVIEW_SECRET}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://sendemail-api:8096}
     ports:
       - "127.0.0.1:8095:8095"
     networks:

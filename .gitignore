@@ -7,8 +7,13 @@ dist/
 *.log
 *.bak
 *.sql
+!api/sql/*.sql
+*.tsbuildinfo
+worker/body-ce.json
+worker/body-ce-pub.json
 *.pem
 *.key
 .DS_Store
 local-proxy/
 docker-compose.local.yml
+ops/secrets/

@@ -1,0 +1,19 @@
+-- Independent Directus already uses database `directus_sendemail`.
+-- Do NOT recreate this from sendemail-saas, and do NOT add a sendemail-directus service.
+-- Directus DB credentials stay in /home/docker-apps/directus/.env.
+--
+-- Historical note: an earlier embedded design used `sendemail_cms`.
+-- The live independent instance uses `directus_sendemail`.
+--
+-- If a DBA must recreate the independent Directus database (rare):
+--   ROOT_PW=$(docker exec global-mariadb printenv MYSQL_ROOT_PASSWORD)
+--   docker exec -i global-mariadb mysql -u root -p"$ROOT_PW" < create-db.sql
+-- Replace CHANGE_ME_DIRECTUS_DB_PASSWORD before running.
+
+CREATE DATABASE IF NOT EXISTS directus_sendemail
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
+CREATE USER IF NOT EXISTS 'directus_sendemail'@'%' IDENTIFIED BY 'CHANGE_ME_DIRECTUS_DB_PASSWORD';
+GRANT ALL PRIVILEGES ON directus_sendemail.* TO 'directus_sendemail'@'%';
+FLUSH PRIVILEGES;
