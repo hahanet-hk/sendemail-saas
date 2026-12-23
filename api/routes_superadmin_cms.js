@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
 import { SettingsVault } from './lib/settings_vault.js';
+import { fetchDirectusCurrencies, fetchDirectusLanguages, fetchDirectusPage } from './lib/directus_client.js';
+import { getRuntimeSetting } from './lib/runtime_settings.js';
+
+function markDeprecated(res) {
+  res.setHeader('Deprecation', 'true');
+  res.setHeader('Sunset', 'Directus');
+}
 
 function timingSafeEqualString(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -58,52 +65,41 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
     }
   }
 
-  // 1. 公開端點：官網讀取多語系文案、啟用幣別、SEO 與 Schema JSON-LD
+  // 1. 公開端點：Directus 語系／顯示幣別／SEO。不再讀 cms_locales、cms_pages_i18n、supported_currencies。
   app.get('/api/v1/public/cms', async (req, res) => {
     try {
       const requestedLocale = String(req.query.locale || 'en').trim();
       const pageSlug = String(req.query.slug || 'home').trim();
 
-      const [locales] = await pool.query(
-        'SELECT locale_code, label, default_currency, sort_order FROM cms_locales WHERE is_active = 1 ORDER BY sort_order ASC'
-      );
+      const locales = await fetchDirectusLanguages({ activeOnly: true });
       const activeLocale = locales.find((l) => l.locale_code === requestedLocale) || locales[0] || {
         locale_code: 'en',
         label: 'English',
         default_currency: 'USD',
       };
 
-      let [pages] = await pool.query(
-        'SELECT page_slug, locale_code, seo_title, seo_description, og_image_url, schema_jsonld, content_blocks, updated_at FROM cms_pages_i18n WHERE page_slug = ? AND locale_code = ? LIMIT 1',
-        [pageSlug, activeLocale.locale_code]
-      );
-      if (!pages.length && activeLocale.locale_code !== 'en') {
-        [pages] = await pool.query(
-          'SELECT page_slug, locale_code, seo_title, seo_description, og_image_url, schema_jsonld, content_blocks, updated_at FROM cms_pages_i18n WHERE page_slug = ? AND locale_code = "en" LIMIT 1',
-          [pageSlug]
-        );
-      }
-
-      const [currencies] = await pool.query(
-        'SELECT currency_code, symbol, exchange_rate_to_usd, plan_prices, topup_prices FROM supported_currencies WHERE is_active = 1'
-      );
-      const turnstileSiteKey = await vault.get('turnstile_site_key');
-
-      const pageData = pages[0] || null;
-      if (pageData) {
-        if (typeof pageData.schema_jsonld === 'string') pageData.schema_jsonld = JSON.parse(pageData.schema_jsonld);
-        if (typeof pageData.content_blocks === 'string') pageData.content_blocks = JSON.parse(pageData.content_blocks);
-      }
+      const [currencies, pageData, turnstileSiteKey] = await Promise.all([
+        fetchDirectusCurrencies({ activeOnly: true }),
+        fetchDirectusPage(pageSlug, activeLocale.locale_code).catch(() => null),
+        getRuntimeSetting('turnstile_site_key', { vault }),
+      ]);
 
       return res.json({
         ok: true,
         locale: activeLocale.locale_code,
         default_currency: activeLocale.default_currency,
-        locales,
-        currencies: currencies.map((c) => ({
-          ...c,
-          plan_prices: typeof c.plan_prices === 'string' ? JSON.parse(c.plan_prices) : c.plan_prices,
-          topup_prices: typeof c.topup_prices === 'string' ? JSON.parse(c.topup_prices) : c.topup_prices,
+        locales: locales.map(({ locale_code, label, default_currency, sort_order }) => ({
+          locale_code,
+          label,
+          default_currency,
+          sort_order,
+        })),
+        currencies: currencies.map(({ currency_code, symbol, exchange_rate_to_usd, plan_prices, topup_prices }) => ({
+          currency_code,
+          symbol,
+          exchange_rate_to_usd,
+          plan_prices,
+          topup_prices,
         })),
         page: pageData,
         public_config: { turnstile_site_key: turnstileSiteKey || null },
@@ -113,23 +109,25 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
     }
   });
 
-  // 2. SuperAdmin 加密設定庫
+  // 2. SuperAdmin 加密設定庫（deprecated：密鑰改 .env；非機密 ops 改 Directus ops_settings）
   app.get('/api/v1/superadmin/settings', requireSuperAdmin, async (_req, res) => {
+    markDeprecated(res);
     try {
       const settings = await vault.listForAdmin();
-      res.json({ ok: true, settings });
+      res.json({ ok: true, deprecated: true, settings });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
 
   app.put('/api/v1/superadmin/settings', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const { settings } = req.body || {};
       if (!Array.isArray(settings)) return res.status(400).json({ ok: false, error: 'settings must be an array' });
       await vault.upsertMany(settings, req.saActor);
       await writeAudit(req.saActor, 'UPDATE_SYSTEM_SETTINGS', { keys: settings.map((s) => s.setting_key) });
-      res.json({ ok: true, settings: await vault.listForAdmin() });
+      res.json({ ok: true, deprecated: true, settings: await vault.listForAdmin() });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
@@ -140,8 +138,8 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
       const rawToken = req.body?.cloudflare_api_token;
       const token = rawToken && !rawToken.includes('****')
         ? rawToken
-        : await vault.get('cloudflare_api_token', 'CLOUDFLARE_API_TOKEN');
-      const zoneId = req.body?.cloudflare_zone_id || (await vault.get('cloudflare_zone_id', 'CLOUDFLARE_ZONE_ID'));
+        : await getRuntimeSetting('cloudflare_api_token', { vault });
+      const zoneId = req.body?.cloudflare_zone_id || (await getRuntimeSetting('cloudflare_zone_id', { vault }));
 
       if (!token || !zoneId) {
         return res.status(400).json({ ok: false, error: 'Missing cloudflare_api_token or cloudflare_zone_id' });
@@ -177,13 +175,15 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
     }
   });
 
-  // 3. SuperAdmin 動態多語系管理
+  // 3. SuperAdmin 動態多語系管理（deprecated：改 Directus languages）
   app.get('/api/v1/superadmin/cms/locales', requireSuperAdmin, async (_req, res) => {
+    markDeprecated(res);
     const [rows] = await pool.query('SELECT * FROM cms_locales ORDER BY sort_order ASC');
-    res.json({ ok: true, locales: rows });
+    res.json({ ok: true, deprecated: true, locales: rows });
   });
 
   app.post('/api/v1/superadmin/cms/locales', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const { locale_code, label, default_currency = 'USD', is_active = 1, sort_order = 100 } = req.body || {};
       if (!locale_code || !label) return res.status(400).json({ ok: false, error: 'locale_code and label required' });
@@ -199,6 +199,7 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
   });
 
   app.put('/api/v1/superadmin/cms/locales/:code', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const code = req.params.code;
       const { label, default_currency, is_active, sort_order } = req.body || {};
@@ -219,6 +220,7 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
   });
 
   app.delete('/api/v1/superadmin/cms/locales/:code', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const code = req.params.code;
       if (code === 'en') return res.status(400).json({ ok: false, error: 'Cannot delete primary locale en' });
@@ -230,11 +232,13 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
     }
   });
 
-  // 4. SuperAdmin 網頁內容、SEO Meta 與 Schema JSON-LD 管理
+  // 4. SuperAdmin 網頁內容、SEO Meta 與 Schema JSON-LD 管理（deprecated：改 Directus pages）
   app.get('/api/v1/superadmin/cms/pages', requireSuperAdmin, async (_req, res) => {
+    markDeprecated(res);
     const [rows] = await pool.query('SELECT * FROM cms_pages_i18n ORDER BY page_slug ASC, locale_code ASC');
     res.json({
       ok: true,
+      deprecated: true,
       pages: rows.map((r) => ({
         ...r,
         schema_jsonld: typeof r.schema_jsonld === 'string' ? JSON.parse(r.schema_jsonld) : r.schema_jsonld,
@@ -244,6 +248,7 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
   });
 
   app.put('/api/v1/superadmin/cms/pages', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const { page_slug, locale_code, seo_title, seo_description, og_image_url = null, schema_jsonld = {}, content_blocks = {} } = req.body || {};
       if (!page_slug || !locale_code || !seo_title || !seo_description) {
@@ -270,11 +275,13 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
     }
   });
 
-  // 5. SuperAdmin 多幣別與定價矩陣管理
+  // 5. SuperAdmin 多幣別與定價矩陣管理（deprecated：顯示價改 Directus supported_currencies）
   app.get('/api/v1/superadmin/currencies', requireSuperAdmin, async (_req, res) => {
+    markDeprecated(res);
     const [rows] = await pool.query('SELECT * FROM supported_currencies ORDER BY currency_code ASC');
     res.json({
       ok: true,
+      deprecated: true,
       currencies: rows.map((r) => ({
         ...r,
         plan_prices: typeof r.plan_prices === 'string' ? JSON.parse(r.plan_prices) : r.plan_prices,
@@ -284,6 +291,7 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
   });
 
   app.post('/api/v1/superadmin/currencies', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const { currency_code, symbol, exchange_rate_to_usd = 1, plan_prices, topup_prices, is_active = 1 } = req.body || {};
       if (!currency_code || !symbol || !plan_prices || !topup_prices) {
@@ -302,6 +310,7 @@ export function registerSuperAdminCmsRoutes(app, pool, auth, redisConnection) {
   });
 
   app.put('/api/v1/superadmin/currencies/:code', requireSuperAdmin, async (req, res) => {
+    markDeprecated(res);
     try {
       const code = req.params.code.trim().toUpperCase();
       const { symbol, exchange_rate_to_usd, plan_prices, topup_prices, is_active } = req.body || {};

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { SettingsVault } from "./lib/settings_vault.js";
+import { getRuntimeSetting } from "./lib/runtime_settings.js";
 import {
   TOPUP_PACKAGES,
   getPriceByCurrency,
@@ -17,21 +18,21 @@ export function registerBillingAndSsoRoutes(app, pool, auth, redisConfig) {
 
   // 1. SSO 統一身分中樞端點（唯一註冊；oauth_live 不再重複 providers/authorize）
   app.get("/api/v1/auth/sso/providers", async (_req, res) => {
-    const gid = vault ? await vault.get("google_client_id") : null;
-    const ghid = vault ? await vault.get("github_client_id") : null;
+    const gid = await getRuntimeSetting("google_client_id", { vault });
+    const ghid = await getRuntimeSetting("github_client_id", { vault });
     res.json({
       hub: "global_auth",
       providers: [
         {
           id: "google",
           name: "Google Workspace / Gmail SSO",
-          enabled: Boolean(gid || process.env.GOOGLE_CLIENT_ID),
+          enabled: Boolean(gid),
           authorize_url: "/api/v1/auth/sso/authorize?provider=google"
         },
         {
           id: "github",
           name: "GitHub Developer SSO",
-          enabled: Boolean(ghid || process.env.GITHUB_CLIENT_ID),
+          enabled: Boolean(ghid),
           authorize_url: "/api/v1/auth/sso/authorize?provider=github"
         },
         {
@@ -50,7 +51,7 @@ export function registerBillingAndSsoRoutes(app, pool, auth, redisConfig) {
       process.env.SSO_REDIRECT_URI || "https://app.sendemail.ai/api/v1/auth/sso/callback"
     );
     if (provider === "google") {
-      const cid = (vault ? await vault.get("google_client_id") : null) || process.env.GOOGLE_CLIENT_ID;
+      const cid = await getRuntimeSetting("google_client_id", { vault });
       if (cid) {
         return res.redirect(
           `https://accounts.google.com/o/oauth2/v2/auth?client_id=${cid}&redirect_uri=${redirectUri}&response_type=code&scope=openid%20email%20profile&state=google`
@@ -58,7 +59,7 @@ export function registerBillingAndSsoRoutes(app, pool, auth, redisConfig) {
       }
     }
     if (provider === "github") {
-      const cid = (vault ? await vault.get("github_client_id") : null) || process.env.GITHUB_CLIENT_ID;
+      const cid = await getRuntimeSetting("github_client_id", { vault });
       if (cid) {
         return res.redirect(
           `https://github.com/login/oauth/authorize?client_id=${cid}&redirect_uri=${redirectUri}&scope=user:email&state=github`

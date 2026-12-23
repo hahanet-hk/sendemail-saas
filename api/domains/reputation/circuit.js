@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getRuntimeSetting } from "../../lib/runtime_settings.js";
 
 /**
  * Circuit-breaker thresholds (24h sliding window).
@@ -26,10 +27,12 @@ export async function notifyOpsChannels(alert) {
       body: JSON.stringify({ text })
     }).then(() => sent.push("slack")).catch(() => {});
   }
-  if (process.env.OPS_TELEGRAM_BOT_TOKEN && process.env.OPS_TELEGRAM_CHAT_ID) {
-    await fetch(`https://api.telegram.org/bot${process.env.OPS_TELEGRAM_BOT_TOKEN}/sendMessage`, {
+  const telegramToken = await getRuntimeSetting("ops_telegram_bot_token");
+  const telegramChatId = await getRuntimeSetting("ops_telegram_chat_id");
+  if (telegramToken && telegramChatId) {
+    await fetch(`https://api.telegram.org/bot${telegramToken}/sendMessage`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: process.env.OPS_TELEGRAM_CHAT_ID, text })
+      body: JSON.stringify({ chat_id: telegramChatId, text })
     }).then(() => sent.push("telegram")).catch(() => {});
   }
   return sent.length ? sent.join(",") : "dashboard_only";

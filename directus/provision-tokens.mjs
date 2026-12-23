@@ -90,6 +90,32 @@ const CONTENT_COLLECTIONS = [
   'block_pricing',
   'block_pricing_translations',
   'directus_files',
+  'supported_currencies',
+];
+
+const API_SERVER_COLLECTIONS = [
+  'pages',
+  'pages_translations',
+  'pages_blocks',
+  'languages',
+  'navigation',
+  'navigation_translations',
+  'site_settings',
+  'supported_currencies',
+  'ops_settings',
+  'block_hero',
+  'block_hero_translations',
+  'block_columns',
+  'block_columns_translations',
+  'block_richtext',
+  'block_richtext_translations',
+  'block_faq',
+  'block_faq_translations',
+  'block_cta',
+  'block_cta_translations',
+  'block_pricing',
+  'block_pricing_translations',
+  'directus_files',
 ];
 
 async function ensureRole(token, name, description) {
@@ -318,25 +344,52 @@ async function main() {
     'Preview Reader',
     'Static token role: read draft + published marketing content.',
   );
+  const apiRole = await ensureRole(
+    token,
+    'API Server',
+    'Server-only token: read marketing content, display currencies, and ops_settings.',
+  );
 
   const readerPolicy = await ensurePolicy(
     token,
     'Public Reader Policy',
-    'Read published pages (+ related blocks/nav/settings).',
+    'Read published pages (+ related blocks/nav/settings) and public display currencies.',
   );
   const previewPolicy = await ensurePolicy(
     token,
     'Preview Reader Policy',
-    'Read draft + published marketing content.',
+    'Read draft + published marketing content and public display currencies.',
+  );
+  const apiPolicy = await ensurePolicy(
+    token,
+    'API Server Policy',
+    'Server-only read of marketing content, supported_currencies, languages, and ops_settings.',
   );
 
   await ensureAccess(token, readerRole, readerPolicy);
   await ensureAccess(token, previewRole, previewPolicy);
+  await ensureAccess(token, apiRole, apiPolicy);
 
   for (const collection of CONTENT_COLLECTIONS) {
     const publishedOnly = collection === 'pages' ? { status: { _eq: 'published' } } : null;
     await ensurePermission(token, readerPolicy, collection, 'read', publishedOnly);
     await ensurePermission(token, previewPolicy, collection, 'read', null);
+  }
+  for (const collection of API_SERVER_COLLECTIONS) {
+    await ensurePermission(token, apiPolicy, collection, 'read', null);
+  }
+
+  for (const policyId of [readerPolicy, previewPolicy]) {
+    const perms = await req(
+      'GET',
+      `/permissions?filter=${encodeURIComponent(JSON.stringify({ policy: { _eq: policyId } }))}&limit=-1`,
+      { token },
+    );
+    for (const perm of perms.data || []) {
+      if (perm.collection === 'ops_settings' && perm.id) {
+        await req('DELETE', `/permissions/${perm.id}`, { token });
+      }
+    }
   }
 
   if (!readEnv('CMS_REVALIDATE_SECRET')) {
@@ -349,8 +402,12 @@ async function main() {
   }
   upsertEnv('DIRECTUS_URL', process.env.DIRECTUS_CLIENT_URL || 'http://global-directus:8055');
 
-  const readToken = randomToken();
-  const previewToken = randomToken();
+  const existingRead = readEnv('DIRECTUS_READ_TOKEN');
+  const existingPreview = readEnv('DIRECTUS_PREVIEW_TOKEN');
+  const existingApi = readEnv('DIRECTUS_API_TOKEN');
+  const readToken = existingRead || randomToken();
+  const previewToken = existingPreview || randomToken();
+  const apiToken = existingApi || randomToken();
 
   await ensureTokenUser(token, {
     email: 'cms-read-token@sendemail.ai',
@@ -364,11 +421,19 @@ async function main() {
     staticToken: previewToken,
     label: 'CMS Preview Token',
   });
+  await ensureTokenUser(token, {
+    email: 'cms-api-token@sendemail.ai',
+    roleId: apiRole,
+    staticToken: apiToken,
+    label: 'API Server Token',
+  });
 
   upsertEnv('DIRECTUS_READ_TOKEN', readToken);
   upsertEnv('DIRECTUS_PREVIEW_TOKEN', previewToken);
-  console.log(`Wrote DIRECTUS_READ_TOKEN (len=${readToken.length})`);
-  console.log(`Wrote DIRECTUS_PREVIEW_TOKEN (len=${previewToken.length})`);
+  upsertEnv('DIRECTUS_API_TOKEN', apiToken);
+  console.log(`Wrote DIRECTUS_READ_TOKEN (len=${readToken.length}${existingRead ? ', reused' : ''})`);
+  console.log(`Wrote DIRECTUS_PREVIEW_TOKEN (len=${previewToken.length}${existingPreview ? ', reused' : ''})`);
+  console.log(`Wrote DIRECTUS_API_TOKEN (len=${apiToken.length}${existingApi ? ', reused' : ''})`);
 
   await ensurePublishFlow(token);
   console.log('Done.');

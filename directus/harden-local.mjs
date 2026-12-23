@@ -37,6 +37,16 @@ const CONTENT_COLLECTIONS = [
   'directus_files',
 ];
 
+const EDITOR_DENIED_COLLECTIONS = [
+  'ops_settings',
+  'supported_currencies',
+  'directus_users',
+  'directus_permissions',
+  'directus_roles',
+  'directus_policies',
+  'directus_access',
+];
+
 const ACTIONS = ['create', 'read', 'update', 'delete'];
 
 async function req(method, path, { token, body } = {}) {
@@ -237,7 +247,19 @@ async function hardenEditor(token) {
       await ensurePermission(token, policyId, collection, action);
     }
   }
+
+  const denied = await req(
+    'GET',
+    `/permissions?filter=${encodeURIComponent(JSON.stringify({ policy: { _eq: policyId } }))}&limit=-1`,
+    { token },
+  );
+  for (const perm of denied.data || []) {
+    if (EDITOR_DENIED_COLLECTIONS.includes(perm.collection) && perm.id) {
+      await req('DELETE', `/permissions/${perm.id}`, { token });
+    }
+  }
   console.log(`Editor policy permissions ensured (${CONTENT_COLLECTIONS.length} collections × ${ACTIONS.length} actions)`);
+  console.log('Editor denied ops_settings, supported_currencies, users, permissions, tokens');
 }
 
 async function main() {

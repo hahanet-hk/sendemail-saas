@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import Redis from 'ioredis';
 import { hashPassword, sha256 } from './auth.js';
 import { SettingsVault } from './lib/settings_vault.js';
+import { getRuntimeSetting } from './lib/runtime_settings.js';
 import { issueAuthToken, sendDogfoodEmail } from './lib/dogfood_mailer.js';
 import {
   UNVERIFIED_MONTHLY_QUOTA,
@@ -23,7 +24,7 @@ export function registerAuthSecurityRoutes(app, pool, _authMw, redisConfig, disp
     if (betaCode && String(req.body?.invite_code || "").trim() !== betaCode) return res.status(403).json({ error: "INVITE_CODE_REQUIRED: Private beta only." });
     const ip = String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1').split(',')[0].trim();
     if (!(await hitIp(`sec:reg:ip:${ip}`, 2, 3600))) return res.status(429).json({ error: 'TOO_MANY_REQUESTS' });
-    const sk = await vault.get('turnstile_secret_key');
+    const sk = await getRuntimeSetting('turnstile_secret_key', { vault });
     if (sk) {
       const tk = req.body?.['cf-turnstile-response'] || req.body?.turnstile_token;
       if (!tk) return res.status(400).json({ error: 'TURNSTILE_TOKEN_REQUIRED' });

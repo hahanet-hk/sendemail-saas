@@ -59,7 +59,7 @@ export default async function MarketingPage({ params, searchParams }) {
       getPage(slug, lang, mode),
       getNavigation(lang, mode),
       getSettings(mode),
-      getCurrencies(),
+      getCurrencies(lang, mode),
     ]);
   } catch (err) {
     console.error('[marketing] page fetch failed', err instanceof Error ? err.message : 'error');

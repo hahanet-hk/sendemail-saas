@@ -1,13 +1,15 @@
-# Directus marketing CMS
+# Directus internal admin
 
-Independent Directus for `www` / `sendemail.ai` content.
+Independent Directus for marketing CMS, display currencies, and non-secret ops settings. `app.sendemail.ai` stays the customer portal. Secrets stay in sendemail-saas `.env` and must never be stored in Directus.
 
 - Runtime: container `global-directus` in `/home/docker-apps/directus` (not a sendemail-saas compose service)
 - Internal URL: `http://global-directus:8055`
 - Host bind: `127.0.0.1:8055` only — use an SSH tunnel; do not publish a public hostname
 - Database: `directus_sendemail` on the shared MariaDB host
 - Directus server `KEY` / `SECRET` / `ADMIN_*` / DB password live in `/home/docker-apps/directus/.env`
-- sendemail-saas `.env` holds only client keys: `DIRECTUS_URL`, `DIRECTUS_READ_TOKEN`, `DIRECTUS_PREVIEW_TOKEN`, `CMS_REVALIDATE_SECRET`, `CMS_PREVIEW_SECRET`
+- sendemail-saas `.env` holds client/server keys: `DIRECTUS_URL`, `DIRECTUS_READ_TOKEN`, `DIRECTUS_PREVIEW_TOKEN`, `DIRECTUS_API_TOKEN`, `CMS_REVALIDATE_SECRET`, `CMS_PREVIEW_SECRET`
+- Display prices live in Directus `supported_currencies`. Checkout still charges `subscription_plans` / `TOPUP_PACKAGES`. Align display vs charge before Airwallex go-live.
+- Non-secret ops fields live in singleton `ops_settings` (Administrator only). 預設以 Directus `ops_settings` 為準，對應 `.env` 留空以免覆寫後台修改。
 
 **Never** run `docker compose down -v`. Do not add `sendemail-directus` to this repo's compose or deploy rebuild list.
 
@@ -32,7 +34,7 @@ Host has no Node. Run inside a Node container on `global-net`:
 node directus/bootstrap.mjs
 ```
 
-This creates collections/fields/relations from the model, seeds five published pages (English hero each), navigation, site settings, and the `languages` rows.
+This creates collections/fields/relations from the model, seeds five published pages (English hero each), navigation, site settings, `languages` (including `default_currency` / `is_active` / `sort_order`), `supported_currencies`, and empty-safe `ops_settings`.
 
 Re-run is mostly idempotent for seed slugs (updates by slug). Prefer exporting a fresh snapshot after a successful apply:
 
@@ -41,6 +43,17 @@ docker exec global-directus npx directus schema snapshot /directus/snapshot-out.
 ```
 
 Committed `snapshot.yaml` documents the intended model for review; `bootstrap.mjs` is the supported first-boot path when the CLI snapshot has not been re-exported from a live instance yet.
+
+## 2b. Copy live MariaDB currencies / locales
+
+After bootstrap, copy current `supported_currencies` and `cms_locales` from MariaDB (idempotent; does not print secrets):
+
+```bash
+# DIRECTUS_URL plus admin creds, and DB_HOST/DB_USER/DB_PASSWORD/DB_NAME
+node directus/migrate-currencies.mjs
+```
+
+Do not invent prices. If MariaDB is unreachable, stop and keep the last copied seed.
 
 ## 3. Roles, static tokens, and Flow (scripted)
 
@@ -52,7 +65,7 @@ node directus/provision-tokens.mjs
 docker compose up -d sendemail-web   # pick up tokens; no rebuild required for token-only changes
 ```
 
-This creates **Public Reader** / **Preview Reader** policies (published-only vs draft+published), writes `DIRECTUS_READ_TOKEN` / `DIRECTUS_PREVIEW_TOKEN` into sendemail-saas `.env`, and attaches a pages→`/api/revalidate` Flow. The webhook URL is `http://sendemail-web:8095/api/revalidate`.
+This creates **Public Reader** / **Preview Reader** / **API Server** policies, writes `DIRECTUS_READ_TOKEN` / `DIRECTUS_PREVIEW_TOKEN` / `DIRECTUS_API_TOKEN` into sendemail-saas `.env` (reuses existing values when present; never prints them), and attaches a pages→`/api/revalidate` Flow. The webhook URL is `http://sendemail-web:8095/api/revalidate`. Public Reader may read `supported_currencies` and `languages`. Neither reader may read `ops_settings`. `DIRECTUS_API_TOKEN` is server-only for `sendemail-api`.
 
 After tokens (or anytime on a running instance):
 
@@ -60,7 +73,7 @@ After tokens (or anytime on a running instance):
 node directus/harden-local.mjs
 ```
 
-This adds Flow condition **Only when published** (`status = published` → then revalidate webhook) and grants **Editor Policy** CRUD on marketing collections (no schema/tokens). Reader policies are left unchanged.
+This adds Flow condition **Only when published** (`status = published` → then revalidate webhook) and grants **Editor Policy** CRUD on marketing collections (pages, blocks, navigation, media, SEO). Editor must not read `ops_settings`, `supported_currencies`, users, permissions, or tokens.
 
 ### Roles (reference)
 
@@ -70,8 +83,8 @@ This adds Flow condition **Only when published** (`status = published` → then 
 
 | Role | Purpose |
 |---|---|
-| Administrator | Engineers only — can change data model |
-| Editor | Create/edit/publish pages, blocks, navigation, media. **No** schema settings, **no** token management |
+| Administrator (SuperAdmin) | Full access including `ops_settings`, `supported_currencies`, users, permissions |
+| Editor | Marketing pages, blocks, navigation, media, SEO only. **No** `ops_settings`, **no** `supported_currencies`, **no** users/permissions/tokens |
 
 Create **Editor** if bootstrap did not (Public role stays denied for content). Grant Editor CRUD on content collections; deny `directus_settings` schema / access-token admin.
 
@@ -79,8 +92,9 @@ Create **Editor** if bootstrap did not (Public role stays denied for content). G
 
 | Env key | Role capability | Used by |
 |---|---|---|
-| `DIRECTUS_READ_TOKEN` | Read **published** only | `sendemail-web` public requests |
-| `DIRECTUS_PREVIEW_TOKEN` | Read draft + published | `sendemail-web` Draft Mode only |
+| `DIRECTUS_READ_TOKEN` | Read published marketing + public currencies/languages | `sendemail-web` public requests |
+| `DIRECTUS_PREVIEW_TOKEN` | Read draft + published marketing + public currencies/languages | `sendemail-web` Draft Mode only |
+| `DIRECTUS_API_TOKEN` | Server read including `ops_settings` | `sendemail-api` only |
 
 Put values in sendemail-saas host `.env` only. Restart web **without rebuild** to pick up token changes:
 
@@ -110,4 +124,4 @@ In Directus page preview settings:
 
 ## 6. Out of scope here
 
-Auto-translate, GTM / Meta Pixel scripts, canvas editor, merging Directus users with `global_auth`, moving console/billing/keys into Directus, embedding Directus in sendemail-saas compose.
+Auto-translate, GTM / Meta Pixel scripts, canvas editor, merging Directus users with `global_auth`, moving customer console/billing/checkout into Directus, embedding Directus in sendemail-saas compose, dropping legacy MariaDB CMS/currency/settings tables.

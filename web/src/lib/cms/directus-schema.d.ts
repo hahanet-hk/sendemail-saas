@@ -6,6 +6,28 @@ export interface DirectusLanguage {
   code: string;
   name: string;
   direction?: string | null;
+  default_currency?: string | null;
+  is_active?: boolean | number | null;
+  sort_order?: number | null;
+}
+
+export interface DirectusSupportedCurrency {
+  currency_code: string;
+  symbol: string;
+  exchange_rate_to_usd?: number | string | null;
+  plan_prices?: Record<string, number> | string | null;
+  topup_prices?: Record<string, number> | string | null;
+  is_active?: boolean | number | null;
+}
+
+export interface DirectusOpsSettings {
+  turnstile_site_key?: string | null;
+  cloudflare_zone_id?: string | null;
+  airwallex_client_id?: string | null;
+  airwallex_env?: string | null;
+  airwallex_api_version?: string | null;
+  default_locale?: string | null;
+  ops_telegram_chat_id?: string | null;
 }
 
 export interface PageTranslation {
@@ -114,6 +136,8 @@ export interface CmsSchema {
   pages: DirectusPage[];
   navigation: DirectusNavigation;
   site_settings: DirectusSiteSettings;
+  supported_currencies: DirectusSupportedCurrency[];
+  ops_settings: DirectusOpsSettings;
   block_hero: DirectusBlockItem[];
   block_columns: DirectusBlockItem[];
   block_richtext: DirectusBlockItem[];

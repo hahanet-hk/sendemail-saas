@@ -6,7 +6,6 @@ import ToolsTab from './toolsTab';
 import OpsRiskTab from './opsRiskTab';
 import AutomationsTab from './automationsTab';
 import BillingTab from './billingTab';
-import CmsAdminTab from './cmsAdminTab';
 import TemplatesTab from './templatesTab';
 import PlaygroundTab from './playgroundTab';
 import ApiDocsTab from './apiDocsTab';
@@ -48,10 +47,6 @@ export default function Dashboard() {
     return () => { cancelled = true; };
   }, [data]);
 
-  useEffect(() => {
-    if (!isSuperAdmin && tab === 'cms') setTab('overview');
-  }, [isSuperAdmin, tab]);
-
   async function logout() { await fetch('/api/v1/auth/logout', { method: 'POST' }); setData(null); setIsSuperAdmin(false); }
   if (loading) return <div style={{ padding: 60, textAlign: 'center', color: '#64748b' }}>Loading workspace...</div>;
   if (!data) return <AuthView onSuccess={loadSession} />;
@@ -80,7 +75,6 @@ export default function Dashboard() {
         <button style={btn('ops')} onClick={() => setTab('ops')}>Ops & Bounces</button>
         <button style={btn('automations')} onClick={() => setTab('automations')}>Automations & A/B</button>
         <button style={btn('billing')} onClick={() => setTab('billing')}>Billing & Admin</button>
-        {isSuperAdmin && <button style={btn('cms')} onClick={() => setTab('cms')}>CMS & Vault</button>}
         <button style={btn('webhooks')} onClick={() => setTab('webhooks')}>Webhooks & Events</button>
         <button style={btn('playground')} onClick={() => setTab('playground')}>API Playground</button>
         <button style={btn('apidocs')} onClick={() => setTab('apidocs')}>API Docs</button>
@@ -95,7 +89,6 @@ export default function Dashboard() {
       {tab === 'ops' && <OpsRiskTab />}
       {tab === 'automations' && <AutomationsTab />}
       {tab === 'billing' && <BillingTab onRefresh={loadSession} isSuperAdmin={isSuperAdmin} />}
-      {tab === 'cms' && isSuperAdmin && <CmsAdminTab />}
       {tab === 'webhooks' && <WebhooksTab />}
       {tab === 'playground' && <PlaygroundTab onRefresh={loadSession} />}
       {tab === 'apidocs' && <ApiDocsTab onOpenPlayground={() => setTab('playground')} />}

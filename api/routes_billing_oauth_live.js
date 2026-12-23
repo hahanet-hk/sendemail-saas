@@ -1,17 +1,16 @@
 import crypto from "node:crypto";
 import { SettingsVault } from "./lib/settings_vault.js";
+import { getRuntimeSetting } from "./lib/runtime_settings.js";
 import { TOPUP_PACKAGES, getPriceByCurrency } from "./domains/billing/packages.js";
 import { timingSafeEqualString } from "./domains/billing/superadmin.js";
 
 /**
- * Airwallex webhook signature verifier (vault secret with env fallback).
+ * Airwallex webhook signature verifier (.env first, Vault transitional fallback).
  * Missing secret → 503; bad sig → 401 (timingSafeEqual). Call next() on success.
  */
 export function createAirwallexWebhookVerifier(vault) {
   return async function airwallexWebhookVerifier(req, res, next) {
-    const secret =
-      (vault ? await vault.get("airwallex_webhook_secret") : null) ||
-      process.env.AIRWALLEX_WEBHOOK_SECRET;
+    const secret = await getRuntimeSetting("airwallex_webhook_secret", { vault });
     if (!secret) {
       return res.status(503).json({ error: "AIRWALLEX_WEBHOOK_NOT_CONFIGURED" });
     }
@@ -44,7 +43,10 @@ export function registerBillingOauthLiveRoutes(app, pool, auth, redisConfig) {
     try {
       let profile = null;
       if (provider === "google") {
-        const [cid, csec] = await Promise.all([vault.get("google_client_id"), vault.get("google_client_secret")]);
+        const [cid, csec] = await Promise.all([
+          getRuntimeSetting("google_client_id", { vault }),
+          getRuntimeSetting("google_client_secret", { vault })
+        ]);
         const tk = await fetch("https://oauth2.googleapis.com/token", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -63,7 +65,10 @@ export function registerBillingOauthLiveRoutes(app, pool, auth, redisConfig) {
           if (u.email) profile = { provider: "google", provider_uid: u.id, email: u.email, name: u.name };
         }
       } else {
-        const [cid, csec] = await Promise.all([vault.get("github_client_id"), vault.get("github_client_secret")]);
+        const [cid, csec] = await Promise.all([
+          getRuntimeSetting("github_client_id", { vault }),
+          getRuntimeSetting("github_client_secret", { vault })
+        ]);
         const tk = await fetch("https://github.com/login/oauth/access_token", {
           method: "POST",
           headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -104,10 +109,10 @@ export function registerBillingOauthLiveRoutes(app, pool, auth, redisConfig) {
   // When vault has Airwallex credentials, create a live payment intent; otherwise next() → SSO sandbox checkout.
   app.post("/api/v1/billing/checkout", auth, async (req, res, next) => {
     const [cid, apiKey, envMode, apiVer] = await Promise.all([
-      vault.get("airwallex_client_id"),
-      vault.get("airwallex_api_key"),
-      vault.get("airwallex_env"),
-      vault.get("airwallex_api_version")
+      getRuntimeSetting("airwallex_client_id", { vault }),
+      getRuntimeSetting("airwallex_api_key", { vault }),
+      getRuntimeSetting("airwallex_env", { vault }),
+      getRuntimeSetting("airwallex_api_version", { vault })
     ]);
     const verHeader = { "x-api-version": apiVer || "2024-06-30" };
     if (!cid || !apiKey) return next();

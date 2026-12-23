@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 
-/** Slim local fallback only — CMS / plan_prices is the source of truth when available. */
+/** Slim local fallback only — Directus-backed /api/v1/public/cms currencies.plan_prices is the display source of truth. Plan names stay on FALLBACK_PLANS when page.content_blocks is absent. */
 const FALLBACK_PLANS = [
   { code: 'free', name: 'Free Sandbox', quota: '1,000 emails/mo', credits: '500 verify credits', usd: 0, hkd: 0, twd: 0, desc: '即時沙盒測試、雙向 DNS 校驗與基礎 API' },
   { code: 'starter', name: 'Starter Growth', quota: '25,000 emails/mo', credits: '5,000 verify credits', usd: 29, hkd: 228, twd: 920, desc: '全自動 SPF/DKIM/DMARC 體檢、10 條 DAG 自動化流' },

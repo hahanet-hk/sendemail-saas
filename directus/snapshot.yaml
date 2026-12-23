@@ -89,9 +89,18 @@ collections:
   - collection: site_settings
     meta: { accountability: all, collection: site_settings, icon: settings, singleton: true }
     schema: { name: site_settings }
+  - collection: supported_currencies
+    meta: { accountability: all, collection: supported_currencies, icon: payments, singleton: false, display_template: '{{currency_code}} {{symbol}}' }
+    schema: { name: supported_currencies }
+  - collection: ops_settings
+    meta: { accountability: all, collection: ops_settings, icon: tune, singleton: true }
+    schema: { name: ops_settings }
 
 # Field-level detail is applied by bootstrap.mjs. Collections above are the contract:
 # pages.status draft|published, pages.slug unique, pages.translations (SEO),
 # pages.blocks M2A → block_*, each block_* has translations, navigation + site_settings singletons.
+# languages also carry default_currency / is_active / sort_order.
+# supported_currencies holds display prices only; checkout still uses subscription_plans / TOPUP_PACKAGES.
+# ops_settings is SuperAdmin-only non-secret runtime fields. Secrets stay in .env, never in Directus.
 fields: []
 relations: []

@@ -172,9 +172,40 @@ async function main() {
       console.log(`editor_perm_create_status=${e.status}`);
     }
     console.log(`editor_adminish_denied=${tokensDenied}`);
+
+    let editorCurrenciesDenied = false;
+    try {
+      await req('GET', '/items/supported_currencies?limit=1', { token: editorTok });
+    } catch (e) {
+      editorCurrenciesDenied = e.status === 403;
+    }
+    console.log(`editor_currencies_denied=${editorCurrenciesDenied}`);
+
+    let editorOpsDenied = false;
+    try {
+      await req('GET', '/items/ops_settings', { token: editorTok });
+    } catch (e) {
+      editorOpsDenied = e.status === 403;
+    }
+    console.log(`editor_ops_settings_denied=${editorOpsDenied}`);
   } finally {
     await req('DELETE', `/users/${editorUserId}`, { token: admin }).catch(() => {});
     console.log('editor_smoke_user_deleted');
+  }
+
+  const readTok = env('DIRECTUS_READ_TOKEN');
+  if (readTok) {
+    const pubCur = await req('GET', '/items/supported_currencies?limit=-1&fields=currency_code,symbol,is_active', { token: readTok });
+    console.log(`public_reader_currencies=${Array.isArray(pubCur.data) ? pubCur.data.length : 0}`);
+    let publicOpsDenied = false;
+    try {
+      await req('GET', '/items/ops_settings', { token: readTok });
+    } catch (e) {
+      publicOpsDenied = e.status === 403;
+    }
+    console.log(`public_reader_ops_settings_denied=${publicOpsDenied}`);
+  } else {
+    console.log('public_reader_skipped=missing_DIRECTUS_READ_TOKEN');
   }
 }
 

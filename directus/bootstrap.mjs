@@ -256,6 +256,61 @@ async function buildSchema(token) {
     meta: { interface: 'select-dropdown', options: { choices: [{ text: 'LTR', value: 'ltr' }, { text: 'RTL', value: 'rtl' }] } },
     schema: { length: 3, default_value: 'ltr' },
   });
+  await ensureField(token, 'languages', 'default_currency', {
+    type: 'string',
+    meta: { interface: 'input', note: 'Display currency for this locale (USD/HKD/TWD).' },
+    schema: { length: 8, default_value: 'USD' },
+  });
+  await ensureField(token, 'languages', 'is_active', {
+    type: 'boolean',
+    meta: { interface: 'boolean', special: ['cast-boolean'] },
+    schema: { default_value: true },
+  });
+  await ensureField(token, 'languages', 'sort_order', {
+    type: 'integer',
+    meta: { interface: 'input' },
+    schema: { default_value: 100 },
+  });
+
+  // supported_currencies — display prices (checkout still uses subscription_plans / TOPUP_PACKAGES)
+  await ensureCollection(
+    token,
+    'supported_currencies',
+    { icon: 'payments', display_template: '{{currency_code}} {{symbol}}', singleton: false },
+    [
+      {
+        field: 'currency_code',
+        type: 'string',
+        meta: { interface: 'input', required: true },
+        schema: { is_primary_key: true, length: 8 },
+      },
+    ],
+  );
+  await ensureField(token, 'supported_currencies', 'symbol', {
+    type: 'string',
+    meta: { interface: 'input', required: true },
+    schema: { length: 16 },
+  });
+  await ensureField(token, 'supported_currencies', 'exchange_rate_to_usd', {
+    type: 'decimal',
+    meta: { interface: 'input' },
+    schema: { numeric_precision: 12, numeric_scale: 6, default_value: 1 },
+  });
+  await ensureField(token, 'supported_currencies', 'plan_prices', {
+    type: 'json',
+    meta: { interface: 'input-code', options: { language: 'json' } },
+    schema: {},
+  });
+  await ensureField(token, 'supported_currencies', 'topup_prices', {
+    type: 'json',
+    meta: { interface: 'input-code', options: { language: 'json' } },
+    schema: {},
+  });
+  await ensureField(token, 'supported_currencies', 'is_active', {
+    type: 'boolean',
+    meta: { interface: 'boolean', special: ['cast-boolean'] },
+    schema: { default_value: true },
+  });
 
   // pages
   await ensureCollection(
@@ -493,6 +548,47 @@ async function buildSchema(token) {
     meta: { interface: 'input', note: 'Reserved; scripts not loaded this phase.' },
     schema: { length: 64 },
   });
+
+  // ops_settings singleton — non-secret runtime fields only. Never store secrets here.
+  await ensureCollection(token, 'ops_settings', { icon: 'tune', singleton: true, hidden: false }, [INT_PK]);
+  await ensureField(token, 'ops_settings', 'turnstile_site_key', {
+    type: 'string',
+    meta: { interface: 'input', note: 'Public Turnstile site key. Secret stays in .env.' },
+    schema: { length: 128 },
+  });
+  await ensureField(token, 'ops_settings', 'cloudflare_zone_id', {
+    type: 'string',
+    meta: { interface: 'input' },
+    schema: { length: 64 },
+  });
+  await ensureField(token, 'ops_settings', 'airwallex_client_id', {
+    type: 'string',
+    meta: { interface: 'input', note: 'Non-secret client id. API key stays in .env.' },
+    schema: { length: 128 },
+  });
+  await ensureField(token, 'ops_settings', 'airwallex_env', {
+    type: 'string',
+    meta: {
+      interface: 'select-dropdown',
+      options: { choices: [{ text: 'Demo / sandbox', value: 'sandbox' }, { text: 'Production', value: 'prod' }] },
+    },
+    schema: { length: 16, default_value: 'sandbox' },
+  });
+  await ensureField(token, 'ops_settings', 'airwallex_api_version', {
+    type: 'string',
+    meta: { interface: 'input' },
+    schema: { length: 32 },
+  });
+  await ensureField(token, 'ops_settings', 'default_locale', {
+    type: 'string',
+    meta: { interface: 'input' },
+    schema: { length: 16, default_value: 'en' },
+  });
+  await ensureField(token, 'ops_settings', 'ops_telegram_chat_id', {
+    type: 'string',
+    meta: { interface: 'input', note: 'Chat id only. Bot token stays in .env.' },
+    schema: { length: 64 },
+  });
 }
 
 async function upsertItem(token, collection, filterQuery, payload, { pk = 'id' } = {}) {
@@ -518,9 +614,29 @@ async function seed(token) {
     await upsertItem(token, 'languages', { code: { _eq: lang.code } }, lang, { pk: 'code' });
   }
 
+  for (const currency of seed.supported_currencies || []) {
+    await upsertItem(
+      token,
+      'supported_currencies',
+      { currency_code: { _eq: currency.currency_code } },
+      currency,
+      { pk: 'currency_code' },
+    );
+  }
+
   // Singletons: ensure row exists (GET materializes), then PATCH object body.
   await req('GET', '/items/site_settings', { token });
   await req('PATCH', '/items/site_settings', { token, body: seed.site_settings });
+
+  if (seed.ops_settings) {
+    const current = await req('GET', '/items/ops_settings', { token });
+    const row = current?.data || {};
+    const keys = Object.keys(seed.ops_settings);
+    const empty = keys.every((k) => row[k] == null || String(row[k]).trim() === '');
+    if (empty) {
+      await req('PATCH', '/items/ops_settings', { token, body: seed.ops_settings });
+    }
+  }
 
   await req('GET', '/items/navigation', { token });
   await req('PATCH', '/items/navigation', {

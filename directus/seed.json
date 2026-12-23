@@ -1,9 +1,44 @@
 {
   "languages": [
-    { "code": "en", "name": "English", "direction": "ltr" },
-    { "code": "zh-Hant", "name": "繁體中文", "direction": "ltr" },
-    { "code": "zh-Hans", "name": "简体中文", "direction": "ltr" }
+    { "code": "en", "name": "English", "direction": "ltr", "default_currency": "USD", "is_active": true, "sort_order": 10 },
+    { "code": "zh-Hant", "name": "繁體中文", "direction": "ltr", "default_currency": "HKD", "is_active": true, "sort_order": 20 },
+    { "code": "zh-Hans", "name": "简体中文", "direction": "ltr", "default_currency": "USD", "is_active": true, "sort_order": 30 }
   ],
+  "supported_currencies": [
+    {
+      "currency_code": "HKD",
+      "symbol": "HK$",
+      "exchange_rate_to_usd": 0.128,
+      "plan_prices": { "free": 0, "starter": 228, "growth": 778, "enterprise": 3128 },
+      "topup_prices": { "pack_10k": 118, "pack_50k": 468, "pack_200k": 1558 },
+      "is_active": true
+    },
+    {
+      "currency_code": "TWD",
+      "symbol": "NT$",
+      "exchange_rate_to_usd": 0.031,
+      "plan_prices": { "free": 0, "starter": 950, "growth": 3250, "enterprise": 12990 },
+      "topup_prices": { "pack_10k": 490, "pack_50k": 1950, "pack_200k": 6490 },
+      "is_active": true
+    },
+    {
+      "currency_code": "USD",
+      "symbol": "$",
+      "exchange_rate_to_usd": 1,
+      "plan_prices": { "free": 0, "starter": 29, "growth": 99, "enterprise": 399 },
+      "topup_prices": { "pack_10k": 15, "pack_50k": 60, "pack_200k": 199 },
+      "is_active": true
+    }
+  ],
+  "ops_settings": {
+    "turnstile_site_key": "",
+    "cloudflare_zone_id": "",
+    "airwallex_client_id": "",
+    "airwallex_env": "sandbox",
+    "airwallex_api_version": "",
+    "default_locale": "en",
+    "ops_telegram_chat_id": ""
+  },
   "site_settings": {
     "default_locale": "en",
     "locales": ["en", "zh-Hant", "zh-Hans"],

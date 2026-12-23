@@ -33,8 +33,8 @@
 
 ## 2. 資料庫與認證架構約定
 1. **核心資料庫分離：**
-   - `sendemail_saas`：業務主庫（既有表 + v4.2 相關 `system_settings` / `cms_locales` / `cms_pages_i18n` / `supported_currencies` 等）。公開 `/api/v1/public/cms` 可保留給舊控制台；**www 官網改讀 Directus**。
-   - `directus_sendemail`：獨立 Directus 官網 CMS 專用庫（同 MariaDB 主機）。**禁止**寫入租戶／計費表；Directus 不取代控制台。
+   - `sendemail_saas`：業務主庫（租戶、寄信、計費、bounce 等）。舊表 `system_settings` / `cms_locales` / `cms_pages_i18n` / `supported_currencies` **保留至後續清理，禁止 DROP**；公開讀路徑不再依賴這些表。
+   - `directus_sendemail`：獨立 Directus 內部管理庫（同 MariaDB 主機）。行銷 CMS、顯示幣別 `supported_currencies`、非機密 `ops_settings` 都在這裡。**禁止**寫入租戶／計費表；**禁止**存放 secrets。`app.sendemail.ai` 仍是客戶控制台。
    - `global_auth`：跨站統一帳號與 Session 庫（`global_auth.users`、`global_auth.sessions`、`global_auth.oauth_accounts`）。
 2. **`global_auth` 硬性欄位約束（防踩坑）：**
    - `global_auth.users` 寫入時**必須包含 `uuid`（`crypto.randomUUID()`）**與 `full_name`（無 `display_name` 欄位）。
@@ -88,7 +88,8 @@
 4. **bounce ingest** 需 `BOUNCE_INGEST_SECRET`（header `x-bounce-ingest-secret`）。
 5. **SSRF** 預設 **https-only**；僅 `SSRF_ALLOW_HTTP=1` 才放行 `http://` webhook／轉址目標。
 6. **敏感路由限流**：Redis 失敗時 **fail-closed**（典型 503），不可默默放行。
-7. **Settings vault**：Redis **只快取密文列**，**不快取已解密 secrets**。
+7. **Settings vault**：Redis **只快取密文列**，**不快取已解密 secrets**。新的 runtime 讀取走 `runtime_settings`；Vault 僅過渡。
+8. **Worker 業務表**（tenants、dispatch、channels、quota、bounce 等）本階段不改。
 
 ---
 
@@ -101,9 +102,12 @@
   1. **發布才清快取：** Directus Flow 僅在內容變成已發布時 `POST http://sendemail-web:8095/api/revalidate`（`x-cms-revalidate-secret`）；草稿儲存不得清正式頁。
   2. **欄位級英文 fallback：** 在 Next 讀取層（`resolveLocaleFallback`），不靠 Directus 查詢參數。
   3. **雙權杖：** 訪客只用 `DIRECTUS_READ_TOKEN`（published）；Draft Mode 才用 `DIRECTUS_PREVIEW_TOKEN`。禁止 `NEXT_PUBLIC_*` 暴露 token。
-  4. **定價金額不進 Directus：** Directus 只排版；金額讀 `supported_currencies`（既有公開 API）。
-  5. 控制台、計費、金鑰庫、SSO、bounce **不搬**進 Directus。
+  4. **顯示價在 Directus `supported_currencies`：** www 與 `/api/v1/public/cms` 的展示金額讀 Directus。結帳仍用 MariaDB `subscription_plans` / `TOPUP_PACKAGES`，本階段不改扣款金額。Airwallex 上線前須對齊顯示價與扣款價。
+  5. 控制台計費、SSO、bounce **不搬**進 Directus。控制台 **CMS & Vault** 分頁已退役；Billing & Admin、Ops & Bounces 仍留在控制台。內部 CMS／幣別／非機密 ops 以 Directus 為準。
   6. **禁止**在 sendemail-saas compose 重建內嵌 `sendemail-directus`；Directus 伺服器密鑰只存在 `/home/docker-apps/directus/.env`。
+  7. **Secrets 只留 `.env`。** Directus 不存 Turnstile secret、OAuth secret、Airwallex API key／webhook secret、Cloudflare token、Telegram bot token。
+  8. **非機密 ops 欄位**（`turnstile_site_key`、`cloudflare_zone_id`、`airwallex_client_id`、`airwallex_env`、`airwallex_api_version`、`default_locale`、`ops_telegram_chat_id`）以 Directus singleton `ops_settings` 為準（僅 SuperAdmin／Administrator）。預設以 Directus 為準，對應 `.env` 鍵留空，以免 Directus 空白時誤用環境值。讀取順序：Directus 非空 → `.env` → 舊 Vault（過渡）。
+  9. Public Reader 可讀已發布行銷內容、`languages`、`supported_currencies`；**不可**讀 `ops_settings`。`sendemail-api` 用伺服器專用 `DIRECTUS_API_TOKEN` 讀 `ops_settings`。禁止 `NEXT_PUBLIC_*` 暴露任何 Directus token。
 
 ---
 
@@ -129,7 +133,7 @@
 - `SAAS_ADMIN_SECRET`（`x-admin-secret` 系統管線）
 - `WEBHOOK_SIGNING_SECRET`
 - `BETA_INVITE_CODE`
-- `SETTINGS_MASTER_KEY`（system_settings vault AES；空則由 `DB_PASSWORD` 派生——生產宜明確設定）
+- `SETTINGS_MASTER_KEY`（舊 system_settings vault AES，僅過渡讀取；空則由 `DB_PASSWORD` 派生——生產宜明確設定）
 
 ### Bounce／Tracking／熔斷
 - `BOUNCE_INGEST_SECRET`（缺／錯 → ingest 拒絕）
@@ -141,8 +145,15 @@
 - `SSO_HUB_SHARED_SECRET`（缺 → SSO exchange **503** `SSO_HUB_NOT_CONFIGURED`）
 - `AUTH_ISSUER`（OAuth 閘道預設 issuer；`auth.checkemail.ai` 依 Host 覆寫）
 - `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET`（Wave E Google 登入；缺則 Google 入口 503，密碼／OTP 仍可用）
-- `AIRWALLEX_WEBHOOK_SECRET`（缺 → webhook **503**；錯簽 → 401）
+- `GITHUB_CLIENT_ID`／`GITHUB_CLIENT_SECRET`
+- `TURNSTILE_SECRET_KEY`（secret；只留 `.env`）
+- `AIRWALLEX_API_KEY`／`AIRWALLEX_WEBHOOK_SECRET`（缺 webhook secret → **503**；錯簽 → 401）
+- `CLOUDFLARE_API_TOKEN`、`OPS_TELEGRAM_BOT_TOKEN`（secrets；只留 `.env`）
 - `SUPERADMIN_EMAILS`（逗號分隔；**allow-list only**，無首位用戶自動升權）
+
+### 非機密 ops（Directus `ops_settings` 為準；對應 `.env` 預設留空）
+- `TURNSTILE_SITE_KEY`、`CLOUDFLARE_ZONE_ID`、`AIRWALLEX_CLIENT_ID`、`AIRWALLEX_ENV`、`AIRWALLEX_API_VERSION`、`DEFAULT_LOCALE`、`OPS_TELEGRAM_CHAT_ID`
+- 預設以 Directus `ops_settings` 為準，`.env` 留空以免覆寫後台修改。僅當 Directus 欄位空白時才讀 `.env`，再過渡回退舊 Vault。
 
 ### Secrets／Auth migration／SSRF
 - `CHANNEL_CREDENTIALS_KEY`（通道憑證 AES；可回退 `SETTINGS_MASTER_KEY` → `DB_PASSWORD`；皆缺 → 寫入憑證路徑 **503**）
@@ -150,9 +161,10 @@
 - `ALLOW_LEGACY_API_TOKEN`（`1`＝允許明文 `tenants.api_token`；**預設關**）
 - `SSRF_ALLOW_HTTP`（`1`＝允許 http webhook 目標；**預設關＝https-only**）
 
-### Directus 官網 CMS（sendemail-web 客戶端）
+### Directus（sendemail-web 與 sendemail-api 伺服器端）
 - `DIRECTUS_URL`（容器內網，必須為 `http://global-directus:8055`）
-- `DIRECTUS_READ_TOKEN`、`DIRECTUS_PREVIEW_TOKEN`（靜態權杖；只留伺服器）
+- `DIRECTUS_READ_TOKEN`、`DIRECTUS_PREVIEW_TOKEN`（靜態權杖；只留伺服器。Public Reader 可讀顯示幣別與 languages，不可讀 `ops_settings`）
+- `DIRECTUS_API_TOKEN`（sendemail-api 專用；可讀 `ops_settings`。禁止給瀏覽器或 `NEXT_PUBLIC_*`）
 - `CMS_REVALIDATE_SECRET`（Flow → `/api/revalidate`）、`CMS_PREVIEW_SECRET`（Live Preview query）
 
 Directus 伺服器 `KEY`／`SECRET`／`ADMIN_*`／DB 密碼**不**放在 sendemail-saas 當真相來源；見 `/home/docker-apps/directus/.env`。設定細節與 bootstrap：`directus/README.md`。
