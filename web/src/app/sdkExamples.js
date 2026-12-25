@@ -318,7 +318,7 @@ printf "%s.%s" "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET"`
   });
 
   return (
-    <div style={{ background: '#fff', padding: 24, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginTop: 18 }}>
+    <div style={{ background: '#fff', padding: 24, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginTop: 18, color: '#0f172a' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <div>
           <h3 style={{ margin: 0, fontSize: 16, color: '#0f172a' }}>Quickstart SDK & Signature Verification</h3>

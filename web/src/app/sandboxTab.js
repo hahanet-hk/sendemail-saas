@@ -33,7 +33,7 @@ export default function SandboxTab() {
     setEmail(''); load();
   };
   const delSup = async (id) => { await fetch(`/api/v1/suppressions/${id}`, { method: 'DELETE' }); load(); };
-  const box = { background: '#fff', padding: 20, borderRadius: 12, marginBottom: 16 };
+  const box = { background: '#fff', padding: 20, borderRadius: 12, marginBottom: 16, color: '#0f172a' };
   const scoreBadge = (s) => ({ padding: '2px 8px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, background: s >= 6 ? '#fee2e2' : s >= 3 ? '#fef3c7' : '#dcfce7', color: s >= 6 ? '#991b1b' : s >= 3 ? '#92400e' : '#166534' });
 
   return (<div>

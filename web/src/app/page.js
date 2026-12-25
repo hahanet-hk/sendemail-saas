@@ -15,6 +15,30 @@ import WebhooksTab from './webhooksTab';
 import OverviewAnalytics from './overviewAnalytics';
 import ProfileTab from './profileTab';
 
+function asCount(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function formatTotalSent(stats) {
+  if (stats?.total_sent !== undefined && stats?.total_sent !== null && stats?.total_sent !== '') {
+    return asCount(stats.total_sent);
+  }
+  return asCount(stats?.sent_recipients);
+}
+
+function formatDeliverableRate(verifyStats) {
+  const total = asCount(verifyStats?.total_checked);
+  if (total <= 0) return '—';
+  let deliverable = verifyStats?.deliverable_count;
+  if (deliverable === undefined || deliverable === null || deliverable === '') {
+    deliverable = total - asCount(verifyStats?.blocked_invalid);
+  }
+  const n = Number(deliverable);
+  if (!Number.isFinite(n)) return '—';
+  return `${Math.round((n / total) * 100)}%`;
+}
+
 export default function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -51,19 +75,19 @@ export default function Dashboard() {
   if (loading) return <div style={{ padding: 60, textAlign: 'center', color: '#64748b' }}>Loading workspace...</div>;
   if (!data) return <AuthView onSuccess={loadSession} />;
   const { user, tenant, stats, verify_stats, recent_dispatches } = data;
-  const kpi = { background: '#fff', padding: 18, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)' };
+  const kpi = { background: '#fff', padding: 18, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', color: '#0f172a' };
   const btn = (k) => ({ padding: '7px 11px', fontSize: 13, borderRadius: 8, border: 0, cursor: 'pointer', fontWeight: 600, background: tab === k ? '#0f172a' : '#e2e8f0', color: tab === k ? '#fff' : '#334155' });
   return (
-    <div style={{ maxWidth: 1040, margin: '0 auto', padding: '28px 20px', fontFamily: 'system-ui, sans-serif' }}>
+    <div style={{ maxWidth: 1040, margin: '0 auto', padding: '28px 20px', fontFamily: 'system-ui, sans-serif', color: '#0f172a' }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <div><h1 style={{ margin: 0, fontSize: 22, color: '#0f172a' }}>SendEmail.ai Console</h1><span style={{ fontSize: 13, color: '#64748b' }}>{user.email} · {tenant.name}</span></div>
-        <button onClick={logout} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>Sign Out</button>
+        <div><h1 style={{ margin: 0, fontSize: 22, color: '#f8fafc' }}>SendEmail.ai Console</h1><span style={{ fontSize: 13, color: '#94a3b8' }}>{user.email} · {tenant.name}</span></div>
+        <button onClick={logout} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', cursor: 'pointer' }}>Sign Out</button>
       </header>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 14, marginBottom: 22 }}>
-        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Verify Credits</div><div style={{ fontSize: 22, fontWeight: 700 }}>{tenant.credit_balance}</div></div>
-        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Monthly Quota</div><div style={{ fontSize: 22, fontWeight: 700 }}>{tenant.used_quota} / {tenant.monthly_quota}</div></div>
-        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Total Sent</div><div style={{ fontSize: 22, fontWeight: 700 }}>{stats?.total_sent || 0}</div></div>
-        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Deliverable Rate</div><div style={{ fontSize: 22, fontWeight: 700 }}>{verify_stats?.total_checked ? Math.round((verify_stats.deliverable_count / verify_stats.total_checked) * 100) + '%' : '—'}</div></div>
+        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Verify Credits</div><div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>{tenant.credit_balance}</div></div>
+        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Monthly Quota</div><div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>{tenant.used_quota} / {tenant.monthly_quota}</div></div>
+        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Total Sent</div><div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>{formatTotalSent(stats)}</div></div>
+        <div style={kpi}><div style={{ fontSize: 12, color: '#64748b' }}>Deliverable Rate</div><div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>{formatDeliverableRate(verify_stats)}</div></div>
       </div>
       <nav style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
         <button style={btn('overview')} onClick={() => setTab('overview')}>Overview</button>
@@ -80,7 +104,7 @@ export default function Dashboard() {
         <button style={btn('apidocs')} onClick={() => setTab('apidocs')}>API Docs</button>
         <button style={btn('profile')} onClick={() => setTab('profile')}>Profile</button>
       </nav>
-      {tab === 'overview' && <><OverviewAnalytics /><div style={kpi}><h3 style={{ marginTop: 0 }}>Recent Dispatches</h3>{recent_dispatches?.length ? recent_dispatches.map((d) => <div key={d.dispatch_uid} style={{ padding: '8px 0', borderBottom: '1px solid #f1f5f9', fontSize: 13 }}><strong>{d.subject}</strong> · {d.mode} ({d.recipient_count}) — <span>{d.status}</span></div>) : <p style={{ color: '#64748b', fontSize: 13 }}>No dispatches yet. Use Verify & Send or your API key to start.</p>}</div></>}
+      {tab === 'overview' && <><OverviewAnalytics /><div style={kpi}><h3 style={{ marginTop: 0, color: '#0f172a' }}>Recent Dispatches</h3>{recent_dispatches?.length ? recent_dispatches.map((d) => <div key={d.dispatch_uid} style={{ padding: '8px 0', borderBottom: '1px solid #f1f5f9', fontSize: 13, color: '#0f172a' }}><strong>{d.subject}</strong> · {d.mode} ({d.recipient_count}) — <span>{d.status}</span></div>) : <p style={{ color: '#64748b', fontSize: 13 }}>No dispatches yet. Use Verify & Send or your API key to start.</p>}</div></>}
       {tab === 'keys' && <KeysTab />}
       {tab === 'tools' && <ToolsTab onRefresh={loadSession} />}
         {tab === 'templates' && <TemplatesTab onRefresh={loadSession} />}

@@ -95,22 +95,48 @@ export function registerAuthRoutes(app, pool, authMw) {
       'SELECT COALESCE(SUM(recipient_count),0) total_recipients, COALESCE(SUM(CASE WHEN status="sent" THEN recipient_count ELSE 0 END),0) sent_recipients, COUNT(*) total_dispatches FROM sendemail_saas.email_dispatches WHERE tenant_id=?',
       [req.tenant.id]
     );
-    let vs = { total_checked: 0, blocked_invalid: 0 };
+    let vs = { total_checked: 0, blocked_invalid: 0, deliverable_count: 0 };
     try {
       const [[r]] = await pool.query(
-        'SELECT COALESCE(SUM(total_count),0) total_checked, COALESCE(SUM(undeliverable_count),0) blocked_invalid FROM sendemail_saas.verification_batches WHERE tenant_id=?',
+        'SELECT COALESCE(SUM(total_count),0) total_checked, COALESCE(SUM(blocked_count),0) blocked_invalid, COALESCE(SUM(safe_count),0) deliverable_count FROM sendemail_saas.verification_batches WHERE tenant_id=?',
         [req.tenant.id]
       );
       if (r) vs = r;
     } catch {
       try {
-        const [[r2]] = await pool.query(
-          'SELECT COALESCE(SUM(total_count),0) total_checked, 0 blocked_invalid FROM sendemail_saas.verification_batches WHERE tenant_id=?',
+        const [[r]] = await pool.query(
+          'SELECT COALESCE(SUM(total_count),0) total_checked, COALESCE(SUM(undeliverable_count),0) blocked_invalid FROM sendemail_saas.verification_batches WHERE tenant_id=?',
           [req.tenant.id]
         );
-        if (r2) vs = r2;
-      } catch {}
+        if (r) vs = r;
+      } catch {
+        try {
+          const [[r2]] = await pool.query(
+            'SELECT COALESCE(SUM(total_count),0) total_checked, 0 blocked_invalid FROM sendemail_saas.verification_batches WHERE tenant_id=?',
+            [req.tenant.id]
+          );
+          if (r2) vs = r2;
+        } catch {}
+      }
     }
+    const totalChecked = Number(vs.total_checked);
+    const blockedInvalid = Number(vs.blocked_invalid);
+    const total_checked = Number.isFinite(totalChecked) ? totalChecked : 0;
+    const blocked_invalid = Number.isFinite(blockedInvalid) ? blockedInvalid : 0;
+    const rawDeliverable = vs.deliverable_count;
+    const parsedDeliverable = Number(rawDeliverable);
+    const deliverable_count = rawDeliverable === undefined || rawDeliverable === null || rawDeliverable === '' || !Number.isFinite(parsedDeliverable)
+      ? Math.max(0, total_checked - blocked_invalid)
+      : parsedDeliverable;
+    const totalRecipients = Number(ds?.total_recipients);
+    const sentRecipients = Number(ds?.sent_recipients);
+    const totalDispatches = Number(ds?.total_dispatches);
+    const stats = {
+      total_recipients: Number.isFinite(totalRecipients) ? totalRecipients : 0,
+      sent_recipients: Number.isFinite(sentRecipients) ? sentRecipients : 0,
+      total_dispatches: Number.isFinite(totalDispatches) ? totalDispatches : 0,
+      total_sent: Number.isFinite(sentRecipients) ? sentRecipients : 0,
+    };
     const [recent] = await pool.query(
       'SELECT dispatch_uid, mode, subject, recipient_count, status, created_at FROM sendemail_saas.email_dispatches WHERE tenant_id=? ORDER BY id DESC LIMIT 8',
       [req.tenant.id]
@@ -118,8 +144,8 @@ export function registerAuthRoutes(app, pool, authMw) {
     res.json({
       user: req.user || { email: req.tenant.email, full_name: req.tenant.name },
       tenant: req.tenant,
-      stats: ds,
-      verify_stats: vs,
+      stats,
+      verify_stats: { total_checked, blocked_invalid, deliverable_count },
       recent_dispatches: recent,
     });
   });

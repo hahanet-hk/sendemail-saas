@@ -49,7 +49,7 @@ export default function OpsRiskTab() {
     } finally { setBusy(false); }
   }
 
-  const card = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, marginBottom: 16 };
+  const card = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, marginBottom: 16, color: '#0f172a' };
   const risk = data?.tenant_risk || {};
   const health = data?.health || {};
   const isFrozen = Boolean(risk.sending_frozen_at);

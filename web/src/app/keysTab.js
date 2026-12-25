@@ -20,8 +20,8 @@ export default function KeysTab() {
   }
   async function revoke(id) { await fetch('/api/v1/api-keys/' + id, { method: 'DELETE' }); load(); }
   return (
-    <div style={{ background: '#fff', padding: 24, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)' }}>
-      <h2 style={{ marginTop: 0, fontSize: 18 }}>API Keys</h2>
+    <div style={{ background: '#fff', padding: 24, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', color: '#0f172a' }}>
+      <h2 style={{ marginTop: 0, fontSize: 18, color: '#0f172a' }}>API Keys</h2>
       <form onSubmit={createKey} style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
         <input placeholder="Key name (e.g. Production Backend)" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1, padding: 9, borderRadius: 8, border: '1px solid #cbd5e1' }} />
         <select value={env} onChange={(e) => setEnv(e.target.value)} style={{ padding: 9, borderRadius: 8, border: '1px solid #cbd5e1' }}><option value="live">Live</option><option value="test">Test</option></select>

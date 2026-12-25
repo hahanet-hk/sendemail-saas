@@ -145,7 +145,7 @@ export default function ToolsTab({ onRefresh }) {
     onRefresh?.();
   }
 
-  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 16 };
+  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 16, color: '#0f172a' };
   const inp = { width: '100%', padding: 9, borderRadius: 8, border: '1px solid #cbd5e1', marginBottom: 10, fontSize: 13 };
   const verdictBadge = (v) => {
     const map = {
@@ -341,8 +341,8 @@ export default function ToolsTab({ onRefresh }) {
           </div>
         )}
       </div>
-      <div style={{ background: "#fff", padding: 20, borderRadius: 12, marginTop: 16 }}>
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>Rspamd Spam Score Inspector & Bayes Trainer</h2>
+      <div style={{ background: "#fff", padding: 20, borderRadius: 12, marginTop: 16, color: "#0f172a" }}>
+        <h2 style={{ marginTop: 0, fontSize: 18, color: "#0f172a" }}>Rspamd Spam Score Inspector & Bayes Trainer</h2>
         <form onSubmit={runSpamCheck} style={{ display: "grid", gap: 8 }}>
           <input placeholder="Subject to inspect" value={sub} onChange={e => setSub(e.target.value)} style={{ padding: 8, borderRadius: 8, border: "1px solid #cbd5e1" }} />
           <textarea rows={3} placeholder="HTML or text body" value={html} onChange={e => setHtml(e.target.value)} style={{ padding: 8, borderRadius: 8, border: "1px solid #cbd5e1", fontFamily: "monospace", fontSize: 12 }} />
@@ -364,8 +364,8 @@ export default function ToolsTab({ onRefresh }) {
           </div>
         )}
       </div>
-      <div style={{ background: "#fff", padding: 20, borderRadius: 12, marginTop: 16 }}>
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>Campaign Preflight Readiness Check</h2>
+      <div style={{ background: "#fff", padding: 20, borderRadius: 12, marginTop: 16, color: "#0f172a" }}>
+        <h2 style={{ marginTop: 0, fontSize: 18, color: "#0f172a" }}>Campaign Preflight Readiness Check</h2>
         <form onSubmit={runPreflight} style={{ display: "grid", gap: 8 }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input placeholder="Sender email (e.g. news@mail.yourdomain.com)" value={pfFrom} onChange={e => setPfFrom(e.target.value)} style={{ flex: 1, minWidth: 220, padding: 8, borderRadius: 8, border: "1px solid #cbd5e1" }} />

@@ -31,7 +31,7 @@ export default function DomainsTab() {
   };
   const resetCh = async (id) => { await fetch(`/api/v1/channels/${id}/reset-circuit`, { method: 'POST' }); load(); };
   const delCh = async (id) => { await fetch(`/api/v1/channels/${id}`, { method: 'DELETE' }); load(); };
-  const box = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18 };
+  const box = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18, color: '#0f172a' };
   const inp = { padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 };
   const badge = (ok) => ({ display: 'inline-block', padding: '2px 8px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, background: ok ? '#dcfce7' : '#fef3c7', color: ok ? '#166534' : '#92400e' });
 

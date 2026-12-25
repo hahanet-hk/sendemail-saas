@@ -41,7 +41,7 @@ export default function WebhooksTab() {
     const d = await r.json(); setBusy(false);
     if (r.ok) { setSimMsg(`Event ${d.event_type} processed for ${d.email} (Auto-Suppressed: ${d.auto_suppressed ? 'YES' : 'NO'})`); setSimEmail(''); load(); }
   }
-  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18 };
+  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18, color: '#0f172a' };
   const inp = { padding: 9, borderRadius: 8, border: '1px solid #cbd5e1' };
   return (
     <div>

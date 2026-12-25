@@ -238,7 +238,7 @@ export default function ApiDocsTab({ onOpenPlayground }) {
     return '#d97706';
   };
 
-  const card = { background: '#fff', padding: 22, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)' };
+  const card = { background: '#fff', padding: 22, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', color: '#0f172a' };
   const miniBtn = { padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', color: '#334155', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' };
 
   if (loading) return <div style={card}>Loading live OpenAPI 3.0 specification from <code>/api/v1/openapi.yaml</code>...</div>;

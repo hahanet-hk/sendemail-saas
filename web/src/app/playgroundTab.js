@@ -189,7 +189,7 @@ export default function PlaygroundTab({ onRefresh }) {
     setTimeout(() => setCopiedCurl(false), 1800);
   }
 
-  const card = { background: '#fff', padding: 22, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)' };
+  const card = { background: '#fff', padding: 22, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', color: '#0f172a' };
   const pill = (active) => ({ padding: '6px 12px', borderRadius: 6, border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, background: active ? '#2563eb' : '#f1f5f9', color: active ? '#fff' : '#475569' });
   const badgeColor = !resp ? '#64748b' : resp.status >= 200 && resp.status < 300 ? '#16a34a' : '#dc2626';
 

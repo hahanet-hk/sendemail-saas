@@ -105,7 +105,7 @@ export default function BillingTab({ onRefresh, isSuperAdmin = false }) {
     } finally { setBusy(false); }
   }
 
-  const card = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, marginBottom: 16 };
+  const card = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, marginBottom: 16, color: '#0f172a' };
   const cur = data?.current || {};
 
   return (

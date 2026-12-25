@@ -13,7 +13,7 @@ export default function OverviewAnalytics() {
     return () => { active = false; };
   }, [days]);
 
-  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18 };
+  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18, color: '#0f172a' };
   if (!data) return <div style={{ ...card, color: '#64748b', fontSize: 13 }}>Loading analytics...</div>;
 
   const { series, suppressions, summary } = data;
