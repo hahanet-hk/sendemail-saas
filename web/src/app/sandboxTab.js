@@ -6,7 +6,6 @@ export default function SandboxTab() {
   const [sups, setSups] = useState([]);
   const [email, setEmail] = useState('');
   const [busyUid, setBusyUid] = useState('');
-  const [notice, setNotice] = useState('');
 
   const load = async () => {
     const [m, s] = await Promise.all([fetch('/api/v1/sandbox'), fetch('/api/v1/suppressions')]);
@@ -19,13 +18,6 @@ export default function SandboxTab() {
   const rescanMsg = async (uid) => {
     setBusyUid(uid);
     try { await fetch(`/api/v1/sandbox/${uid}/rescan`, { method: 'POST' }); await load(); } finally { setBusyUid(''); }
-  };
-  const learnMsg = async (m, type) => {
-    setBusyUid(m.message_uid);
-    try {
-      const r = await fetch('/api/v1/tools/spam-learn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, from_email: m.from_email, to_email: m.to_email, subject: m.subject, html: m.html_body, text: m.text_body }) });
-      if (r.ok) { setNotice(`Trained Rspamd Bayes as ${type.toUpperCase()} for "${m.subject}"`); setTimeout(() => setNotice(''), 3000); }
-    } finally { setBusyUid(''); }
   };
   const addSup = async (e) => {
     e.preventDefault(); if (!email.includes('@')) return;
@@ -42,7 +34,6 @@ export default function SandboxTab() {
         <h2 style={{ margin: 0, fontSize: 18 }}>Sandbox Virtual Inbox & Rspamd Inspector ({msgs.length})</h2>
         <button onClick={clearBox} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>Clear All</button>
       </div>
-      {notice && <div style={{ padding: '8px 12px', borderRadius: 8, background: '#eff6ff', color: '#1d4ed8', fontSize: 12.5, marginBottom: 10 }}>{notice}</div>}
       {msgs.map(m => {
         let rep = null;
         try { rep = typeof m.spam_report === 'string' ? JSON.parse(m.spam_report) : m.spam_report; } catch {}
@@ -52,8 +43,6 @@ export default function SandboxTab() {
             <div><strong>{m.subject}</strong> — To: {m.to_email} <span style={{ color: '#64748b' }}>({m.from_email})</span> <span style={scoreBadge(score)}>Rspamd: {score.toFixed(2)}</span></div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" disabled={busyUid === m.message_uid} onClick={() => rescanMsg(m.message_uid)} style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 11.5, cursor: 'pointer' }}>Rescan</button>
-              <button type="button" disabled={busyUid === m.message_uid} onClick={() => learnMsg(m, 'spam')} style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid #fecaca', background: '#fff', color: '#dc2626', fontSize: 11.5, cursor: 'pointer' }}>Train Spam</button>
-              <button type="button" disabled={busyUid === m.message_uid} onClick={() => learnMsg(m, 'ham')} style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid #bbf7d0', background: '#fff', color: '#15803d', fontSize: 11.5, cursor: 'pointer' }}>Train Ham</button>
             </div>
           </div>
           <div style={{ color: '#475569', marginTop: 4, fontSize: 12 }}>{m.text_body || '(HTML content)'}</div>

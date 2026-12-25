@@ -45,6 +45,14 @@ const EDITOR_DENIED_COLLECTIONS = [
   'directus_roles',
   'directus_policies',
   'directus_access',
+  'directus_flows',
+  'directus_operations',
+  'directus_revisions',
+  'saas_ops_kpis',
+  'saas_tenants',
+  'saas_audit_logs',
+  'saas_quota_reset_logs',
+  'saas_ops_commands',
 ];
 
 const ACTIONS = ['create', 'read', 'update', 'delete'];

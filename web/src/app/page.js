@@ -43,7 +43,6 @@ export default function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('overview');
-  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
   async function loadSession() {
     setLoading(true);
@@ -53,25 +52,7 @@ export default function Dashboard() {
   }
   useEffect(() => { loadSession(); }, []);
 
-  // Probe SuperAdmin via overview (403 → hide CMS & SA ops). Avoid relying on client-side email lists.
-  useEffect(() => {
-    if (!data?.user) {
-      setIsSuperAdmin(false);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch('/api/v1/superadmin/overview');
-        if (!cancelled) setIsSuperAdmin(r.ok);
-      } catch {
-        if (!cancelled) setIsSuperAdmin(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [data]);
-
-  async function logout() { await fetch('/api/v1/auth/logout', { method: 'POST' }); setData(null); setIsSuperAdmin(false); }
+  async function logout() { await fetch('/api/v1/auth/logout', { method: 'POST' }); setData(null); }
   if (loading) return <div style={{ padding: 60, textAlign: 'center', color: '#64748b' }}>Loading workspace...</div>;
   if (!data) return <AuthView onSuccess={loadSession} />;
   const { user, tenant, stats, verify_stats, recent_dispatches } = data;
@@ -98,7 +79,7 @@ export default function Dashboard() {
         <button style={btn('sandbox')} onClick={() => setTab('sandbox')}>Sandbox & Suppressions</button>
         <button style={btn('ops')} onClick={() => setTab('ops')}>Ops & Bounces</button>
         <button style={btn('automations')} onClick={() => setTab('automations')}>Automations & A/B</button>
-        <button style={btn('billing')} onClick={() => setTab('billing')}>Billing & Admin</button>
+        <button style={btn('billing')} onClick={() => setTab('billing')}>Billing</button>
         <button style={btn('webhooks')} onClick={() => setTab('webhooks')}>Webhooks & Events</button>
         <button style={btn('playground')} onClick={() => setTab('playground')}>API Playground</button>
         <button style={btn('apidocs')} onClick={() => setTab('apidocs')}>API Docs</button>
@@ -112,7 +93,7 @@ export default function Dashboard() {
       {tab === 'sandbox' && <SandboxTab />}
       {tab === 'ops' && <OpsRiskTab />}
       {tab === 'automations' && <AutomationsTab />}
-      {tab === 'billing' && <BillingTab onRefresh={loadSession} isSuperAdmin={isSuperAdmin} />}
+      {tab === 'billing' && <BillingTab onRefresh={loadSession} />}
       {tab === 'webhooks' && <WebhooksTab />}
       {tab === 'playground' && <PlaygroundTab onRefresh={loadSession} />}
       {tab === 'apidocs' && <ApiDocsTab onOpenPlayground={() => setTab('playground')} />}

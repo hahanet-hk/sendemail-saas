@@ -1,6 +1,6 @@
 # Directus internal admin
 
-Independent Directus for marketing CMS, display currencies, and non-secret ops settings. `app.sendemail.ai` stays the customer portal. Secrets stay in sendemail-saas `.env` and must never be stored in Directus.
+Independent Directus for marketing CMS, display currencies, non-secret ops settings, and SuperAdmin billing ops. `app.sendemail.ai` stays the customer portal (Billing checkout, plans, ledger). SuperAdmin KPIs, tenant list, credit adjust, monthly quota, and freeze/unfreeze live in Directus. `sendemail-api` is the only write path into `sendemail_saas`. Directus DB user must not receive `sendemail_saas` grants. Secrets stay in sendemail-saas `.env` / Directus container env and must never be stored in Directus collections or Flow rows.
 
 - Runtime: container `global-directus` in `/home/docker-apps/directus` (not a sendemail-saas compose service)
 - Internal URL: `http://global-directus:8055`
@@ -8,7 +8,7 @@ Independent Directus for marketing CMS, display currencies, and non-secret ops s
 - Admin UI: `https://admin.sendemail.ai` (Nginx reverse proxy to `http://127.0.0.1:8055`; Cloudflare Proxy / Access in front). SSH tunnel to `http://127.0.0.1:8055` remains available
 - Database: `directus_sendemail` on the shared MariaDB host
 - Directus server `KEY` / `SECRET` / `ADMIN_*` / DB password live in `/home/docker-apps/directus/.env`
-- sendemail-saas `.env` holds client/server keys: `DIRECTUS_URL`, `DIRECTUS_READ_TOKEN`, `DIRECTUS_PREVIEW_TOKEN`, `DIRECTUS_API_TOKEN`, `CMS_REVALIDATE_SECRET`, `CMS_PREVIEW_SECRET`
+- sendemail-saas `.env` holds client/server keys: `DIRECTUS_URL`, `DIRECTUS_READ_TOKEN`, `DIRECTUS_PREVIEW_TOKEN`, `DIRECTUS_API_TOKEN`, `DIRECTUS_OPS_TOKEN`, `DIRECTUS_OPS_SECRET`, `CMS_REVALIDATE_SECRET`, `CMS_PREVIEW_SECRET`
 - Display prices live in Directus `supported_currencies`. Checkout still charges `subscription_plans` / `TOPUP_PACKAGES`. Align display vs charge before Airwallex go-live.
 - Non-secret ops fields live in singleton `ops_settings` (Administrator only). 預設以 Directus `ops_settings` 為準，對應 `.env` 留空以免覆寫後台修改。
 
@@ -123,6 +123,36 @@ In Directus page preview settings:
 - Production: `https://www.sendemail.ai/api/preview?secret=<CMS_PREVIEW_SECRET>&slug={{slug}}&locale={{locale}}`
 - Local: `http://127.0.0.1:8095/api/preview?secret=<CMS_PREVIEW_SECRET>&slug={{slug}}&locale={{locale}}`
 
-## 6. Out of scope here
+## 6. SuperAdmin billing ops (Phase 1)
 
-Auto-translate, GTM / Meta Pixel scripts, canvas editor, merging Directus users with `global_auth`, moving customer console/billing/checkout into Directus, embedding Directus in sendemail-saas compose, dropping legacy MariaDB CMS/currency/settings tables.
+Apply collections, permissions, Flow, and SaaS Ops Sync identity:
+
+```bash
+# DIRECTUS_URL plus admin creds. Optional: SENDEMAIL_ENV_PATH to write DIRECTUS_OPS_* without printing.
+node directus/bootstrap-saas-ops.mjs
+```
+
+Collections (Administrator only; Editor / Public Reader / Preview Reader / API Server / Staff denied, including related Flows and revisions):
+
+| Collection | Administrator | SaaS Ops Sync (`DIRECTUS_OPS_TOKEN`) |
+|---|---|---|
+| `saas_ops_kpis`, `saas_tenants`, `saas_audit_logs`, `saas_quota_reset_logs` | read | create/read/update |
+| `saas_ops_commands` | create + read | read + update status |
+
+Projection fields are a whitelist. Never copy `api_token`, `mw_api_key`, `mw_customer_uid`, `provider_intent_id`. `quota_reset_logs.details_json` emails are redacted into `details_redacted`.
+
+Write path:
+
+1. Administrator creates a `saas_ops_commands` row (`add_credits` default 5000 if amount empty, `set_quota`, `freeze`, `unfreeze`).
+2. Flow `SaaS ops command process` POSTs `http://sendemail-api:8096/api/v1/internal/directus-ops/process-pending`.
+3. Flow header uses `{{$env.DIRECTUS_OPS_SECRET}}`. Directus must set `FLOWS_ENV_ALLOW_LIST=DIRECTUS_OPS_SECRET` and the same secret in the Directus container env. The Flow row stores the template, not the secret.
+4. `sendemail-api` also polls pending commands with `DIRECTUS_OPS_TOKEN` so a missed Flow still runs.
+5. API applies the command in a transaction, writes `credit_ledger` on credit adjust, writes `superadmin_audit_logs` with the real actor email, then refreshes projections.
+
+Public Nginx on www/app must deny `/api/v1/internal/` (`docs/nginx-deny-internal-api.conf`). Do not reload production Nginx until deploy is approved.
+
+Customer console no longer shows SuperAdmin Global Command Center. Tab label is **Billing**. Old `/api/v1/superadmin/*` remains temporarily and is deprecated. `SUPERADMIN_EMAILS` stays empty.
+
+## 7. Out of scope here
+
+Auto-translate, GTM / Meta Pixel scripts, canvas editor, merging Directus users with `global_auth`, moving customer checkout into Directus, embedding Directus in sendemail-saas compose, dropping legacy MariaDB CMS/currency/settings tables, plan CRUD, tenant suspend/unsuspend, TOPUP package admin, display-price sync, worker freeze of already-queued jobs.

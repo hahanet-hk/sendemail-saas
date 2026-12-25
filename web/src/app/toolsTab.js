@@ -30,21 +30,12 @@ export default function ToolsTab({ onRefresh }) {
   }
 
   const [spamBusy, setSpamBusy] = useState(false);
-  const [learnMsg, setLearnMsg] = useState("");
   async function runSpamCheck(e) {
     e.preventDefault();
-    setSpamBusy(true); setLearnMsg("");
+    setSpamBusy(true);
     try {
       const r = await fetch("/api/v1/tools/spam-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to_email: to, subject: sub, html }) });
       if (r.ok) setSpamRes(await r.json());
-    } finally { setSpamBusy(false); }
-  }
-  async function runSpamLearn(type) {
-    if (!window.confirm(`Learn this message as ${type.toUpperCase()}? This updates the shared Bayes / Rspamd model.`)) return;
-    setSpamBusy(true);
-    try {
-      const r = await fetch("/api/v1/tools/spam-learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, to_email: to, subject: sub, html }) });
-      if (r.ok) setLearnMsg("Bayes model updated (" + type.toUpperCase() + ")");
     } finally { setSpamBusy(false); }
   }
 
@@ -342,17 +333,14 @@ export default function ToolsTab({ onRefresh }) {
         )}
       </div>
       <div style={{ background: "#fff", padding: 20, borderRadius: 12, marginTop: 16, color: "#0f172a" }}>
-        <h2 style={{ marginTop: 0, fontSize: 18, color: "#0f172a" }}>Rspamd Spam Score Inspector & Bayes Trainer</h2>
+        <h2 style={{ marginTop: 0, fontSize: 18, color: "#0f172a" }}>Rspamd Spam Score Inspector</h2>
         <form onSubmit={runSpamCheck} style={{ display: "grid", gap: 8 }}>
           <input placeholder="Subject to inspect" value={sub} onChange={e => setSub(e.target.value)} style={{ padding: 8, borderRadius: 8, border: "1px solid #cbd5e1" }} />
           <textarea rows={3} placeholder="HTML or text body" value={html} onChange={e => setHtml(e.target.value)} style={{ padding: 8, borderRadius: 8, border: "1px solid #cbd5e1", fontFamily: "monospace", fontSize: 12 }} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button disabled={spamBusy} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#0f172a", color: "#fff", cursor: "pointer" }}>{spamBusy ? "Checking..." : "Run Rspamd Check"}</button>
-            <button type="button" disabled={spamBusy} onClick={() => runSpamLearn("spam")} style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid #fecaca", background: "#fff", color: "#dc2626", cursor: "pointer" }}>Learn as Spam</button>
-            <button type="button" disabled={spamBusy} onClick={() => runSpamLearn("ham")} style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid #bbf7d0", background: "#fff", color: "#15803d", cursor: "pointer" }}>Learn as Ham</button>
           </div>
         </form>
-        {learnMsg && <div style={{ marginTop: 8, color: "#15803d", fontSize: 12.5 }}>{learnMsg}</div>}
         {spamRes && (
           <div style={{ marginTop: 12, padding: 12, borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 13 }}>
             <div><strong>Score:</strong> {spamRes.score} / {spamRes.required_score} — <strong>Verdict:</strong> {String(spamRes.verdict || "").toUpperCase()} ({spamRes.action})</div>

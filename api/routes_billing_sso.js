@@ -6,7 +6,8 @@ import {
   getPriceByCurrency,
   fulfillPaidOrder,
   timingSafeEqualString,
-  isSuperAdmin
+  isSuperAdmin,
+  processOpsCommand
 } from "./domains/billing/index.js";
 import { createAirwallexWebhookVerifier } from "./routes_billing_oauth_live.js";
 
@@ -267,12 +268,16 @@ export function registerBillingAndSsoRoutes(app, pool, auth, redisConfig) {
     res.json({ received: true, ignored: evName || "unknown" });
   });
 
-  // 3. 超級管理員全域戰情室 API
+  // 3. DEPRECATED SuperAdmin console APIs. SUPERADMIN_EMAILS stays empty.
+  // Kept temporarily; Directus saas_ops_commands is the SuperAdmin write path.
   app.get("/api/v1/superadmin/overview", auth, async (req, res) => {
+    res.set("Deprecation", "true");
+    res.set("Sunset", "Directus saas_* ops");
     if (!(await isSuperAdmin(pool, req.user))) {
       return res.status(403).json({
         error: "SUPERADMIN_REQUIRED",
-        message: "僅限平台超級管理員存取全域戰情室。"
+        message: "僅限平台超級管理員存取全域戰情室。",
+        deprecated: true
       });
     }
     const [[kpis]] = await pool.query(`
@@ -288,43 +293,58 @@ export function registerBillingAndSsoRoutes(app, pool, auth, redisConfig) {
     const [audits] = await pool.query(
       "SELECT id, actor_email, target_tenant_id, action, details, created_at FROM superadmin_audit_logs ORDER BY id DESC LIMIT 30"
     );
-    res.json({ kpis, tenants, audits });
+    res.json({ kpis, tenants, audits, deprecated: true });
   });
 
   app.post("/api/v1/superadmin/tenants/:tenantId/action", auth, async (req, res) => {
+    res.set("Deprecation", "true");
     if (!(await isSuperAdmin(pool, req.user))) {
-      return res.status(403).json({ error: "SUPERADMIN_REQUIRED" });
+      return res.status(403).json({ error: "SUPERADMIN_REQUIRED", deprecated: true });
     }
     const targetId = Number(req.params.tenantId);
     const { action, reason, add_credits, new_quota } = req.body || {};
-    if (action === "freeze") {
-      await pool.query("UPDATE tenants SET sending_frozen_at=NOW(), freeze_reason=? WHERE id=?", [
-        reason || "SuperAdmin manual freeze",
-        targetId
-      ]);
-    } else if (action === "unfreeze") {
-      await pool.query(
-        "UPDATE tenants SET sending_frozen_at=NULL, freeze_reason=NULL, reputation_score=GREATEST(reputation_score, 85) WHERE id=?",
-        [targetId]
-      );
-    } else if (action === "adjust") {
-      if (Number(add_credits)) {
-        await pool.query("UPDATE tenants SET credit_balance = GREATEST(0, credit_balance + ?) WHERE id=?", [
-          Number(add_credits),
-          targetId
-        ]);
+    const actor = req.user?.email;
+    try {
+      if (action === "freeze" || action === "unfreeze") {
+        const result = await processOpsCommand(pool, {
+          command_uid: `legacy-${crypto.randomUUID()}`.slice(0, 64),
+          action,
+          tenant_id: targetId,
+          reason,
+          actor_email: actor
+        });
+        return res.json({ ...result, deprecated: true });
       }
-      if (Number(new_quota) > 0) {
-        await pool.query("UPDATE tenants SET monthly_quota = ? WHERE id=?", [Number(new_quota), targetId]);
+      if (action === "adjust") {
+        const results = [];
+        if (Number(add_credits)) {
+          results.push(await processOpsCommand(pool, {
+            command_uid: `legacy-${crypto.randomUUID()}`.slice(0, 64),
+            action: "add_credits",
+            tenant_id: targetId,
+            add_credits,
+            reason,
+            actor_email: actor
+          }));
+        }
+        if (Number(new_quota) > 0) {
+          results.push(await processOpsCommand(pool, {
+            command_uid: `legacy-${crypto.randomUUID()}`.slice(0, 64),
+            action: "set_quota",
+            tenant_id: targetId,
+            new_quota,
+            reason,
+            actor_email: actor
+          }));
+        }
+        if (!results.length) {
+          return res.status(400).json({ error: "INVALID_SUPERADMIN_ACTION", deprecated: true });
+        }
+        return res.json({ ok: true, target_tenant_id: targetId, action, results, deprecated: true });
       }
-    } else {
-      return res.status(400).json({ error: "INVALID_SUPERADMIN_ACTION" });
+      return res.status(400).json({ error: "INVALID_SUPERADMIN_ACTION", deprecated: true });
+    } catch (e) {
+      return res.status(e.status || 500).json({ ...(e.payload || { error: e.message }), deprecated: true });
     }
-
-    await pool.query(
-      "INSERT INTO superadmin_audit_logs (actor_email, target_tenant_id, action, details) VALUES (?,?,?,?)",
-      [req.user.email, targetId, action, JSON.stringify({ reason, add_credits, new_quota })]
-    );
-    res.json({ ok: true, target_tenant_id: targetId, action });
   });
 }

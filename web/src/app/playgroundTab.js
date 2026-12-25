@@ -92,13 +92,6 @@ export default function PlaygroundTab({ onRefresh }) {
         subject: 'Account Security Alert',
         html: '<p>Your API key was created successfully.</p>'
       }, null, 2));
-    } else if (next === 'spam_learn') {
-      setMethod('POST'); setPath('/api/v1/tools/spam-learn');
-      setBodyText(JSON.stringify({
-        type: 'ham',
-        subject: 'Monthly Billing Statement',
-        html: '<p>Thank you for your business. Invoice #1042 attached.</p>'
-      }, null, 2));
     } else if (next === 'list_domains') {
       setMethod('GET'); setPath('/api/v1/domains'); setBodyText('');
     } else if (next === 'get_me') {
@@ -134,9 +127,6 @@ export default function PlaygroundTab({ onRefresh }) {
   function needsDangerConfirm() {
     if (preset === 'verify_batch' || path.includes('/verify/batch')) {
       return 'Bulk verify will consume verify credits. Continue?';
-    }
-    if (preset === 'spam_learn' || path.includes('/spam-learn')) {
-      return 'spam-learn updates the shared Bayes / Rspamd model. Continue?';
     }
     if (preset === 'send_template' || preset === 'send_raw' || path.includes('/send')) {
       let live = !sandbox;
@@ -209,7 +199,6 @@ export default function PlaygroundTab({ onRefresh }) {
           <button type="button" style={pill(preset === 'verify_batch')} onClick={() => handlePresetChange('verify_batch')}>Bulk Verify</button>
           <button type="button" style={pill(preset === 'preflight_check')} onClick={() => handlePresetChange('preflight_check')}>Preflight Check</button>
           <button type="button" style={pill(preset === 'spam_check')} onClick={() => handlePresetChange('spam_check')}>Rspamd Check</button>
-          <button type="button" style={pill(preset === 'spam_learn')} onClick={() => handlePresetChange('spam_learn')}>Bayes Train</button>
           <button type="button" style={pill(preset === 'list_domains')} onClick={() => handlePresetChange('list_domains')}>Domains & Channels</button>
           <button type="button" style={pill(preset === 'get_me')} onClick={() => handlePresetChange('get_me')}>Quota & Credits</button>
           <button type="button" style={pill(preset === 'get_openapi')} onClick={() => handlePresetChange('get_openapi')}>OpenAPI YAML</button>

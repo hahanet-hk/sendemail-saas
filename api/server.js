@@ -3,6 +3,8 @@ import { registerTrackingRoutes } from "./routes_tracking.js";
 import { registerAuthSecurityRoutes } from "./routes_auth_security.js";
 import { registerSuperAdminCmsRoutes } from "./routes_superadmin_cms.js";
 import { registerBillingAndSsoRoutes, isSuperAdmin } from "./routes_billing_sso.js";
+import { registerDirectusOpsRoutes } from "./routes_directus_ops.js";
+import { startDirectusOpsLoop } from "./domains/billing/index.js";
 import { registerAutomationRoutes } from "./routes_automations.js";
 import { registerBounceRoutes, registerBounceGuard } from "./routes_bounces.js";
 import { registerPreflightRoutes } from "./routes_preflight.js";
@@ -99,7 +101,9 @@ registerBounceRoutes(app, pool, authenticateTenant);
 registerAutomationRoutes(app, pool, authenticateTenant, redisConnection);
 registerBillingOauthLiveRoutes(app, pool, authenticateTenant, redisConnection);
 registerBillingAndSsoRoutes(app, pool, authenticateTenant, redisConnection);
+registerDirectusOpsRoutes(app, pool);
 registerSuperAdminCmsRoutes(app, pool, authenticateTenant, redisConnection);
+startDirectusOpsLoop(pool);
 await registerVerifyRoutes(app, pool, authenticateTenant, verifyQueue);
 await registerTemplateRoutes(app, pool, authenticateTenant);
 app.get("/api/v1/billing/reset-logs", authenticateTenant, async (req, res) => {

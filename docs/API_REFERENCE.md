@@ -63,6 +63,8 @@
 ### 3.4 帳戶、計費審計與管理端點
 * **`GET /api/v1/me`**：查詢租戶配額與點數餘額。
 * **`GET /api/v1/billing/reset-logs`**：**SuperAdmin only**。查詢最近 24 個計費週期的月度發信配額自動重置審計紀錄（`cycle_key`、`tenants_reset_count`、`total_quota_cleared`、`executed_at`）。一般租戶回 `403 SUPERADMIN_REQUIRED`。
+* **`/api/v1/superadmin/*`**：deprecated。`SUPERADMIN_EMAILS` 維持空白。SuperAdmin 營運改走 Directus `saas_ops_commands`。
+* **`/api/v1/internal/directus-ops/*`**：僅 Docker 內網。Header `x-directus-ops-secret` 對照 `DIRECTUS_OPS_SECRET`。缺密鑰 → `503`；錯簽 → `401`。公網 Nginx 必須拒絕此路徑。
 * **`GET /api/v1/openapi.yaml`**：公開唯讀端點（無需認證），直接回傳最新 OpenAPI 3.0.3 YAML 規格檔（`Content-Type: application/yaml`）。
 * **`GET / POST / DELETE /api/v1/domains` / `channels` / `suppressions` / `webhooks`**：寄件網域（含 SPF/DKIM/DMARC 診斷；**列表不回 DKIM private key**）、發信通道、抑制名單與 Webhook 訂閱管理（**列表只回 `signing_secret_prefix`，完整 secret 僅建立時一次**）。
 * **`GET /api/v1/webhooks/deliveries`** & **`GET /api/v1/analytics/overview`**：Webhook 投遞紀錄與時間序列數據分析。

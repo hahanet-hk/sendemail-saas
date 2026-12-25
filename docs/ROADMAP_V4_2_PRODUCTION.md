@@ -128,3 +128,4 @@
 1. **Schema migration 正式化：** Route／Worker 內的 `CREATE TABLE IF NOT EXISTS` 改走正式 migration 流程（對應 `docs/refactor/03-PHASE-STATUS.md` Phase 5 ⏳ 殘項）。
 2. **API／Worker 雙邊同步約定：** `api/domains/billing/quota.js` 與 `worker/lib/quota.js`，以及 DKIM／channel decrypt 邏輯，分容器各有一份；改額度或加解密時必須雙邊同步並補兩邊測試。
 3. **過程檔淘汰：** `docs/refactor/` 為短期審計過程檔；殘項以本節為準，正式規範見 Architecture Context／API Reference；目錄預定可整包刪除，勿再往該處加永久規範。
+4. **`credit_ledger.ref_uid` 唯一索引（Airwallex 上線前補）：** Directus SuperAdmin 加點以 `command_uid` 寫入 `credit_ledger.ref_uid` 做循序防重放。目前該欄沒有唯一索引，並行重放仍有理論窗口。現階段單一管理員操作不構成阻斷；接 Airwallex 前補上 DB 唯一索引，並把冪等檢查改為依該索引，避免重複入帳。
