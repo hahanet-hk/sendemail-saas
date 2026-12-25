@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { Button, Card } from './console/ui';
 
 export default function OverviewAnalytics() {
   const [days, setDays] = useState(14);
@@ -13,8 +14,7 @@ export default function OverviewAnalytics() {
     return () => { active = false; };
   }, [days]);
 
-  const card = { background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 2px 10px rgba(15,23,42,.04)', marginBottom: 18, color: '#0f172a' };
-  if (!data) return <div style={{ ...card, color: '#64748b', fontSize: 13 }}>Loading analytics...</div>;
+  if (!data) return <Card className="se-muted">Loading analytics...</Card>;
 
   const { series, suppressions, summary } = data;
   const maxVal = Math.max(1, ...series.map((d) => d.sent + d.failed + d.queued));
@@ -27,90 +27,87 @@ export default function OverviewAnalytics() {
     manual: '#64748b'
   };
 
+  const deliveryRate = summary.delivery_rate !== null && summary.delivery_rate !== undefined
+    ? `${summary.delivery_rate}%`
+    : '—';
+  const webhookRate = summary.webhook_success_rate !== null && summary.webhook_success_rate !== undefined
+    ? `${summary.webhook_success_rate}%`
+    : '—';
+
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16, marginBottom: 18 }}>
-      <div style={{ ...card, marginBottom: 0 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+    <div className="se-analytics-grid">
+      <Card>
+        <div className="se-analytics-head">
           <div>
-            <h3 style={{ margin: 0, fontSize: 16, color: '#0f172a' }}>Dispatch Volume & Delivery</h3>
-            <span style={{ fontSize: 12, color: '#64748b' }}>
-              Delivery Rate: <strong>{summary.delivery_rate !== null ? `${summary.delivery_rate}%` : '—'}</strong> · Webhook Success: <strong>{summary.webhook_success_rate !== null ? `${summary.webhook_success_rate}%` : '—'}</strong>
+            <h3>Dispatch Volume & Delivery</h3>
+            <span className="se-muted">
+              Delivery Rate: <strong>{deliveryRate}</strong> · Webhook Success: <strong>{webhookRate}</strong>
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div className="se-range">
             {[7, 14, 30].map((d) => (
-              <button
+              <Button
                 key={d}
-                type="button"
+                variant={days === d ? 'default' : 'outline'}
                 onClick={() => setDays(d)}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  border: 0,
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  background: days === d ? '#0f172a' : '#f1f5f9',
-                  color: days === d ? '#fff' : '#475569'
-                }}
               >
                 {d}D
-              </button>
+              </Button>
             ))}
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 150, paddingTop: 12, borderBottom: '1px solid #e2e8f0' }}>
+        <div className="se-bars">
           {series.map((item) => {
             const sentH = Math.round((item.sent / maxVal) * 124);
             const failH = Math.round(((item.failed + item.queued) / maxVal) * 124);
             return (
-              <div key={item.date} title={`${item.date}: Sent ${item.sent}, Failed/Queued ${item.failed + item.queued}`} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
-                <div style={{ width: '100%', maxWidth: 26, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-                  {failH > 0 && <div style={{ height: Math.max(failH, 4), background: '#f87171', borderRadius: sentH > 0 ? '4px 4px 0 0' : 4 }} />}
-                  {sentH > 0 && <div style={{ height: Math.max(sentH, 4), background: '#2563eb', borderRadius: failH > 0 ? '0 0 4px 4px' : 4 }} />}
-                  {sentH === 0 && failH === 0 && <div style={{ height: 3, background: '#e2e8f0', borderRadius: 2 }} />}
+              <div key={item.date} title={`${item.date}: Sent ${item.sent}, Failed/Queued ${item.failed + item.queued}`} className="se-bar-col">
+                <div className="se-bar-stack">
+                  {failH > 0 && <div className="se-bar-fail" style={{ height: Math.max(failH, 4), borderRadius: sentH > 0 ? '4px 4px 0 0' : 4 }} />}
+                  {sentH > 0 && <div className="se-bar-sent" style={{ height: Math.max(sentH, 4), borderRadius: failH > 0 ? '0 0 4px 4px' : 4 }} />}
+                  {sentH === 0 && failH === 0 && <div className="se-bar-empty" />}
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#94a3b8' }}>
+        <div className="se-analytics-foot">
           <span>{series[0]?.label}</span>
-          <span style={{ display: 'flex', gap: 14, color: '#475569' }}>
-            <span><i style={{ display: 'inline-block', width: 8, height: 8, background: '#2563eb', borderRadius: 2, marginRight: 4 }} />Sent ({summary.sent_recipients})</span>
-            <span><i style={{ display: 'inline-block', width: 8, height: 8, background: '#f87171', borderRadius: 2, marginRight: 4 }} />Failed/Blocked ({summary.failed_recipients})</span>
+          <span className="se-legend">
+            <span><i className="se-swatch" style={{ background: '#4338ca' }} />Sent ({summary.sent_recipients})</span>
+            <span><i className="se-swatch" style={{ background: '#f87171' }} />Failed/Blocked ({summary.failed_recipients})</span>
           </span>
           <span>{series[series.length - 1]?.label}</span>
         </div>
-      </div>
+      </Card>
 
-      <div style={{ ...card, marginBottom: 0 }}>
-        <h3 style={{ margin: '0 0 4px 0', fontSize: 16, color: '#0f172a' }}>Suppression Breakdown</h3>
-        <div style={{ fontSize: 12, color: '#64748b', marginBottom: 14 }}>Total suppressed: <strong>{totalSup}</strong></div>
+      <Card>
+        <h3>Suppression Breakdown</h3>
+        <div className="se-muted" style={{ marginBottom: 14 }}>Total suppressed: <strong>{totalSup}</strong></div>
 
         {suppressions.length === 0 ? (
-          <p style={{ fontSize: 13, color: '#94a3b8', marginTop: 28 }}>No suppressed addresses yet. Clean sender reputation.</p>
+          <p className="se-muted">No suppressed addresses yet. Clean sender reputation.</p>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
             {suppressions.map((s) => {
               const pct = totalSup > 0 ? Math.round((s.count / totalSup) * 100) : 0;
               return (
-                <div key={s.reason}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
-                    <span style={{ fontWeight: 600, color: '#334155', textTransform: 'capitalize' }}>{s.reason.replace('_', ' ')}</span>
-                    <span style={{ color: '#64748b' }}>{s.count} ({pct}%)</span>
+                <div key={s.reason} className="se-suppress-row">
+                  <div className="se-suppress-meta">
+                    <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{s.reason.replace('_', ' ')}</span>
+                    <span className="se-muted">{s.count} ({pct}%)</span>
                   </div>
-                  <div style={{ height: 8, background: '#f1f5f9', borderRadius: 99, overflow: 'hidden' }}>
-                    <div style={{ width: `${pct}%`, height: '100%', background: reasonColors[s.reason] || '#3b82f6', borderRadius: 99 }} />
+                  <div className="se-progress">
+                    <span style={{ width: `${pct}%`, background: reasonColors[s.reason] || '#4338ca' }} />
                   </div>
                 </div>
               );
             })}
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }
