@@ -152,8 +152,8 @@ export default function ConsoleAuthView({ onSuccess }) {
           </div>
 
           <Card className="se-login-card">
-            <h2>{mode === 'login' ? 'Sign in to Console' : 'Create Free Workspace'}</h2>
-            <p className="se-muted se-login-note">Includes {freePlan.quota} &amp; {freePlan.credits}</p>
+            <h2>{mode === 'login' ? 'Sign in to Console' : mode === 'register' ? 'Create Free Workspace' : mode === 'forgot' ? 'Forgot Password' : 'Reset Password'}</h2>
+            <p className="se-muted se-login-note">{mode === 'reset' ? 'Choose a new password for your workspace.' : mode === 'forgot' ? 'We will email a reset link if the account exists.' : <>Includes {freePlan.quota} &amp; {freePlan.credits}</>}</p>
             <form onSubmit={submit}>
               {mode === 'register' && (
                 <>

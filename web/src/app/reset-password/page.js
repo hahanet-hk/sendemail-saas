@@ -1,3 +1,3 @@
 'use client';
-import AuthView from '../authView';
-export default function R() { return <AuthView onSuccess={() => { window.location.href = '/'; }} />; }
+import ConsoleAuthView from '../console/ConsoleAuthView';
+export default function R() { return <ConsoleAuthView onSuccess={() => { window.location.href = '/'; }} />; }
