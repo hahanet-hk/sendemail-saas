@@ -4,7 +4,8 @@ Independent Directus for marketing CMS, display currencies, and non-secret ops s
 
 - Runtime: container `global-directus` in `/home/docker-apps/directus` (not a sendemail-saas compose service)
 - Internal URL: `http://global-directus:8055`
-- Host bind: `127.0.0.1:8055` only — use an SSH tunnel; do not publish a public hostname
+- Host bind: `127.0.0.1:8055` only — do not publish Docker 8055 on `0.0.0.0`
+- Admin UI: `https://admin.sendemail.ai` (Nginx reverse proxy to `http://127.0.0.1:8055`; Cloudflare Proxy / Access in front). SSH tunnel to `http://127.0.0.1:8055` remains available
 - Database: `directus_sendemail` on the shared MariaDB host
 - Directus server `KEY` / `SECRET` / `ADMIN_*` / DB password live in `/home/docker-apps/directus/.env`
 - sendemail-saas `.env` holds client/server keys: `DIRECTUS_URL`, `DIRECTUS_READ_TOKEN`, `DIRECTUS_PREVIEW_TOKEN`, `DIRECTUS_API_TOKEN`, `CMS_REVALIDATE_SECRET`, `CMS_PREVIEW_SECRET`

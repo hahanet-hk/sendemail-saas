@@ -15,7 +15,7 @@
 | `sendemail-worker` | 無對外埠號 | BullMQ 背景佇列與排程處理器（`worker/`） |
 | `smtp-bounce-receiver` | 容器內網（優先 `2525`） | SMTP bounce 接收 → 呼叫 API ingest（`smtp-bounce/`） |
 | `sendemail-rspamd` | `11332-11334/tcp` | 郵件垃圾評分與 DKIM/ARC 檢測引擎（`rspamd/`） |
-| `global-directus` | `127.0.0.1:8055 -> 8055` | **獨立** Directus CMS（目錄 `/home/docker-apps/directus`，**不在** sendemail-saas compose）。內網 `http://global-directus:8055`。DB `directus_sendemail`。僅本機綁定，禁止對公網 |
+| `global-directus` | `127.0.0.1:8055 -> 8055` | **獨立** Directus CMS（目錄 `/home/docker-apps/directus`，**不在** sendemail-saas compose）。內網 `http://global-directus:8055`。DB `directus_sendemail`。Docker 埠僅綁 `127.0.0.1:8055`，禁止改成 `0.0.0.0`。管理介面經既有 Nginx 反向代理 `https://admin.sendemail.ai` |
 | `global-mariadb` | `127.0.0.1:3307 -> 3306` | 共用外部 MariaDB（內網直連 `global-mariadb:3306`） |
 | `global-redis` | `127.0.0.1:6380 -> 6379` | 共用外部 Redis（內網直連 `global-redis:6379`，**隔離 DB 14**，`noeviction`） |
 
