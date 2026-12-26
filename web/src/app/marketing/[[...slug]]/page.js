@@ -14,8 +14,19 @@ import {
   safeJsonLd,
 } from '../../../lib/cms';
 import MarketingShell from '../MarketingShell';
+import BlockHero from '../blocks/BlockHero';
 import renderBlocks, { collectFaqSchemas } from '../blocks/renderBlocks';
 import HomeBelowHero, { homeNeedsDefaultSections } from '../HomeBelowHero';
+
+const DEFAULT_HOME_HERO = {
+  eyebrow: 'Email delivery platform',
+  title: 'Send email that arrives',
+  subtitle: 'API-first delivery, bounce protection, and automation for product teams.',
+  primary_label: 'Open console',
+  primary_href: 'https://app.sendemail.ai',
+  secondary_label: 'View pricing',
+  secondary_href: '/pricing',
+};
 
 export async function generateMetadata({ params, searchParams }) {
   const p = await params;
@@ -124,7 +135,9 @@ export default async function MarketingPage({ params, searchParams }) {
                 currencies: currencyPack?.currencies || [],
                 defaultCurrency: currencyPack?.default_currency || 'USD',
               })
-            : null}
+            : slug === 'home'
+              ? <BlockHero fields={DEFAULT_HOME_HERO} />
+              : null}
           {slug === 'home' && (!page || homeNeedsDefaultSections(page.blocks)) ? <HomeBelowHero /> : null}
         </MarketingShell>
       </div>
