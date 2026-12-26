@@ -2,12 +2,12 @@
 export const NAV_GROUPS = [
   {
     id: 'overview',
-    label: '總覽',
+    label: 'General',
     items: [{ id: 'overview', label: 'Overview', short: 'Ov' }],
   },
   {
     id: 'send',
-    label: '寄信與開發',
+    label: 'Sending & Developers',
     items: [
       { id: 'tools', label: 'Verify & Send', short: 'VS' },
       { id: 'templates', label: 'Templates', short: 'Tp' },
@@ -19,7 +19,7 @@ export const NAV_GROUPS = [
   },
   {
     id: 'domain',
-    label: '網域與管理',
+    label: 'Domains & Ops',
     items: [
       { id: 'domains', label: 'Domains & Channels', short: 'Dm' },
       { id: 'sandbox', label: 'Sandbox & Suppressions', short: 'Sb' },
@@ -29,7 +29,7 @@ export const NAV_GROUPS = [
   },
   {
     id: 'account',
-    label: '帳務與設定',
+    label: 'Billing & Settings',
     items: [
       { id: 'billing', label: 'Billing', short: 'Bl' },
       { id: 'profile', label: 'Profile', short: 'Pr' },
