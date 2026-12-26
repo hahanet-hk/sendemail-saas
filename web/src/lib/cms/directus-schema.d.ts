@@ -129,12 +129,34 @@ export interface DirectusSiteSettings {
   locales?: string[] | null;
   gtm_container_id?: string | null;
   meta_pixel_id?: string | null;
+  site_name?: string | null;
+  logo_desktop?: string | { id: string } | null;
+  logo_mobile?: string | { id: string } | null;
+  header_cta_label?: string | null;
+  header_cta_url?: string | null;
+  footer_text?: string | null;
+  footer_text_mobile?: string | null;
+  copyright_text?: string | null;
+  announcement_text?: string | null;
+}
+
+export interface DirectusNavigationItem {
+  id: number;
+  location?: string | null;
+  group?: string | null;
+  label?: string | null;
+  href?: string | null;
+  visibility?: string | null;
+  sort?: number | null;
+  open_in_new_tab?: boolean | number | null;
+  is_active?: boolean | number | null;
 }
 
 export interface CmsSchema {
   languages: DirectusLanguage[];
   pages: DirectusPage[];
   navigation: DirectusNavigation;
+  navigation_items: DirectusNavigationItem[];
   site_settings: DirectusSiteSettings;
   supported_currencies: DirectusSupportedCurrency[];
   ops_settings: DirectusOpsSettings;

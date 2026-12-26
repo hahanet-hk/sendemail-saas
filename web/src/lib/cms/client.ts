@@ -27,6 +27,7 @@ export type DirectusFetchOptions = {
   path: string;
   tags?: string[];
   searchParams?: Record<string, string>;
+  timeoutMs?: number;
 };
 
 /**
@@ -34,7 +35,7 @@ export type DirectusFetchOptions = {
  * Published: force-cache + tags. Preview (Draft Mode): no-store, no tags.
  */
 export async function directusFetch<T>(options: DirectusFetchOptions): Promise<T | null> {
-  const { mode, path, tags = [], searchParams } = options;
+  const { mode, path, tags = [], searchParams, timeoutMs } = options;
   const url = new URL(`${getDirectusUrl()}${path.startsWith('/') ? path : `/${path}`}`);
   if (searchParams) {
     for (const [k, v] of Object.entries(searchParams)) {
@@ -57,6 +58,10 @@ export async function directusFetch<T>(options: DirectusFetchOptions): Promise<T
     if (tags.length) {
       init.next = { tags };
     }
+  }
+
+  if (timeoutMs && timeoutMs > 0) {
+    init.signal = AbortSignal.timeout(timeoutMs);
   }
 
   const res = await fetch(url.toString(), init);

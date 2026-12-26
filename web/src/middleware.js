@@ -10,6 +10,7 @@ function isReservedPath(pathname) {
     pathname.startsWith('/t/') ||
     pathname.startsWith('/dns-share') ||
     pathname.startsWith('/marketing') ||
+    pathname.startsWith('/cms-assets/') ||
     pathname === '/sitemap.xml' ||
     pathname === '/robots.txt'
   );

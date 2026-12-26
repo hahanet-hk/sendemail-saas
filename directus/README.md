@@ -45,6 +45,27 @@ docker exec global-directus npx directus schema snapshot /directus/snapshot-out.
 
 Committed `snapshot.yaml` documents the intended model for review; `bootstrap.mjs` is the supported first-boot path when the CLI snapshot has not been re-exported from a live instance yet.
 
+## 2c. www header/footer chrome (`site_settings` + `navigation_items`)
+
+Idempotent. Creates missing collections/fields only, seeds chrome defaults only when those fields or `navigation_items` are empty, and grants **read** on `site_settings` / `navigation_items` to Public Reader and Preview Reader. Does not change `saas_*` permissions.
+
+```bash
+# DIRECTUS_URL plus admin creds. Optional SENDEMAIL_ENV_PATH for CMS_REVALIDATE_SECRET.
+node directus/bootstrap-nav-settings.mjs
+```
+
+www reads these through `getSiteSettings()` / `getNavigationItems()`. If Directus is down, returns 403, collections are missing, or fields are empty, the marketing header/footer keep the current defaults (SendEmail.ai, Home/Features/Pricing/Security/Docs, Console → `https://app.sendemail.ai`).
+
+Logo files are served at `/cms-assets/{fileId}?w=240&h=48` (max 240×48, 512 KiB). Do not use `/api/` for these images: public Nginx sends `/api/` to `sendemail-api`.
+
+Revalidate: `POST http://sendemail-web:8095/api/revalidate` already accepts `cms:settings` and `cms:nav`. The script attaches Flow **CMS chrome revalidate** for `site_settings` and `navigation_items` create/update/delete:
+
+```json
+{ "tags": ["cms:settings", "cms:nav"] }
+```
+
+Header: `x-cms-revalidate-secret`. Manual Flow is the same webhook as section 4, without a published-status filter (these collections have no draft flag).
+
 ## 2b. Copy live MariaDB currencies / locales
 
 After bootstrap, copy current `supported_currencies` and `cms_locales` from MariaDB (idempotent; does not print secrets):

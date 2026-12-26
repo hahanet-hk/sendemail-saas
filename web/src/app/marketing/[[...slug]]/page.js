@@ -5,6 +5,12 @@ import {
   getNavigation,
   getSettings,
   getCurrencies,
+  getSiteSettings,
+  getNavigationItems,
+  resolveHeaderItems,
+  resolveFooterItems,
+  groupFooterItems,
+  DEFAULT_SITE_CHROME,
   safeJsonLd,
 } from '../../../lib/cms';
 import MarketingShell from '../MarketingShell';
@@ -55,12 +61,22 @@ export default async function MarketingPage({ params, searchParams }) {
   let navigation;
   let settings;
   let currencyPack;
+  let siteChrome = DEFAULT_SITE_CHROME;
+  let navItems = null;
   try {
-    [page, navigation, settings, currencyPack] = await Promise.all([
+    [page, navigation, settings, currencyPack, siteChrome, navItems] = await Promise.all([
       getPage(slug, lang, mode),
-      getNavigation(lang, mode),
-      getSettings(mode),
+      getNavigation(lang, mode).catch((err) => {
+        console.error('[marketing] navigation fetch failed', err instanceof Error ? err.message : 'error');
+        return { header_links: [], footer_links: [], footer_note: null };
+      }),
+      getSettings(mode).catch((err) => {
+        console.error('[marketing] settings fetch failed', err instanceof Error ? err.message : 'error');
+        return { default_locale: 'en', locales: ['en'], gtm_container_id: null, meta_pixel_id: null };
+      }),
       getCurrencies(lang, mode),
+      getSiteSettings(mode),
+      getNavigationItems(mode),
     ]);
   } catch (err) {
     console.error('[marketing] page fetch failed', err instanceof Error ? err.message : 'error');
@@ -68,6 +84,9 @@ export default async function MarketingPage({ params, searchParams }) {
   }
 
   if (!page) notFound();
+
+  const headerItems = resolveHeaderItems(navItems, navigation?.header_links);
+  const footerGroups = groupFooterItems(resolveFooterItems(navItems, navigation?.footer_links));
 
   const orgSchema = {
     '@context': 'https://schema.org',
@@ -88,6 +107,9 @@ export default async function MarketingPage({ params, searchParams }) {
           locales={settings?.locales || ['en']}
           currentSlug={slug}
           navigation={navigation}
+          siteChrome={siteChrome}
+          headerItems={headerItems}
+          footerGroups={footerGroups}
           draftMode={isEnabled}
         >
           {renderBlocks(page.blocks, {

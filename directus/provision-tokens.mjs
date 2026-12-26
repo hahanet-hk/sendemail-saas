@@ -76,6 +76,7 @@ const CONTENT_COLLECTIONS = [
   'languages',
   'navigation',
   'navigation_translations',
+  'navigation_items',
   'site_settings',
   'block_hero',
   'block_hero_translations',

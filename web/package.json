@@ -8,7 +8,7 @@
     "start": "node server.js",
     "cms:types": "node ./scripts/cms-types.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/cms/resolveLocaleFallback.test.js"
+    "test": "node --experimental-strip-types --test src/lib/cms/resolveLocaleFallback.test.js src/lib/cms/chromeDefaults.test.js"
   },
   "dependencies": {
     "@directus/sdk": "^19.0.0",

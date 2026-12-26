@@ -2,28 +2,76 @@
 
 import { useRouter } from 'next/navigation';
 
+function withLocale(href, locale) {
+  if (!href || href.startsWith('http://') || href.startsWith('https://')) return href;
+  return href.includes('?') ? `${href}&lang=${locale}` : `${href}?lang=${locale}`;
+}
+
+function visClass(visibility) {
+  if (visibility === 'desktop') return 'se-www-vis-desktop';
+  if (visibility === 'mobile') return 'se-www-vis-mobile';
+  return '';
+}
+
+function NavAnchor({ item, locale, currentSlug, className }) {
+  const href = withLocale(item.href, locale);
+  const active =
+    (currentSlug === 'home' && (item.href === '/' || item.href === '')) || item.href === `/${currentSlug}`;
+  const extra = visClass(item.visibility);
+  const classes = [className, extra, active ? 'is-active' : ''].filter(Boolean).join(' ');
+  const external = item.open_in_new_tab || item.href.startsWith('http');
+  return (
+    <a
+      href={href}
+      className={classes}
+      {...(item.open_in_new_tab ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+      {...(!item.open_in_new_tab && external && item.href.startsWith('http')
+        ? { rel: 'noopener noreferrer' }
+        : {})}
+    >
+      {item.label}
+    </a>
+  );
+}
+
 export default function MarketingShell({
   locale,
   locales = [],
   currentSlug,
   navigation,
+  siteChrome,
+  headerItems,
+  footerGroups,
   children,
   draftMode = false,
 }) {
   const router = useRouter();
   const base = currentSlug === 'home' ? '/' : `/${currentSlug}`;
-  const headerLinks =
-    navigation?.header_links?.length > 0
-      ? navigation.header_links
-      : [
-          { label: 'Home', href: '/' },
-          { label: 'Features', href: '/features' },
-          { label: 'Pricing', href: '/pricing' },
-          { label: 'Security', href: '/security' },
-          { label: 'Docs', href: '/docs' },
-        ];
-  const footerLinks = navigation?.footer_links || [];
   const localeOptions = locales.length ? locales : ['en', 'zh-Hant', 'zh-Hans'];
+  const chrome = siteChrome || {};
+  const siteName = chrome.site_name || 'SendEmail.ai';
+  const ctaLabel = chrome.header_cta_label || 'Console';
+  const ctaUrl = chrome.header_cta_url || 'https://app.sendemail.ai';
+  const footerText = chrome.footer_text || navigation?.footer_note || 'SendEmail.ai — email delivery & automation.';
+  const footerTextMobile = chrome.footer_text_mobile || footerText;
+  const links =
+    headerItems?.length > 0
+      ? headerItems
+      : navigation?.header_links?.length > 0
+        ? navigation.header_links.map((link) => ({ ...link, visibility: 'all', open_in_new_tab: false }))
+        : [
+            { label: 'Home', href: '/', visibility: 'all' },
+            { label: 'Features', href: '/features', visibility: 'all' },
+            { label: 'Pricing', href: '/pricing', visibility: 'all' },
+            { label: 'Security', href: '/security', visibility: 'all' },
+            { label: 'Docs', href: '/docs', visibility: 'all' },
+          ];
+  const groups =
+    footerGroups?.length > 0
+      ? footerGroups
+      : navigation?.footer_links?.length
+        ? [{ group: '', items: navigation.footer_links.map((link) => ({ ...link, visibility: 'all' })) }]
+        : [];
 
   return (
     <div className="se-www">
@@ -36,26 +84,49 @@ export default function MarketingShell({
         </div>
       ) : null}
 
+      {chrome.announcement_text ? <div className="se-www-announce">{chrome.announcement_text}</div> : null}
+
       <header className="se-www-header">
         <div className="se-www-header-nav">
-          <a href={`/?lang=${locale}`} className="se-www-brand">
-            SendEmail.ai
+          <a
+            href={`/?lang=${locale}`}
+            className={[
+              'se-www-brand',
+              chrome.logo_desktop_url ? 'has-desktop-logo' : '',
+              chrome.logo_mobile_url || chrome.logo_desktop_url ? 'has-mobile-logo' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            {chrome.logo_desktop_url ? (
+              <img
+                className="se-www-logo se-www-logo-desktop"
+                src={chrome.logo_desktop_url}
+                alt={siteName}
+                width={240}
+                height={48}
+              />
+            ) : null}
+            {chrome.logo_mobile_url || chrome.logo_desktop_url ? (
+              <img
+                className="se-www-logo se-www-logo-mobile"
+                src={chrome.logo_mobile_url || chrome.logo_desktop_url}
+                alt={siteName}
+                width={240}
+                height={48}
+              />
+            ) : null}
+            <span className="se-www-brand-text">{siteName}</span>
           </a>
-          {headerLinks.map((link) => {
-            const href = link.href.includes('?') ? `${link.href}&lang=${locale}` : `${link.href}?lang=${locale}`;
-            const active =
-              (currentSlug === 'home' && (link.href === '/' || link.href === '')) ||
-              link.href === `/${currentSlug}`;
-            return (
-              <a
-                key={`${link.href}-${link.label}`}
-                href={href.startsWith('http') ? link.href : href}
-                className={active ? 'se-www-nav-link is-active' : 'se-www-nav-link'}
-              >
-                {link.label}
-              </a>
-            );
-          })}
+          {links.map((link) => (
+            <NavAnchor
+              key={`${link.href}-${link.label}`}
+              item={link}
+              locale={locale}
+              currentSlug={currentSlug}
+              className="se-www-nav-link"
+            />
+          ))}
         </div>
         <div className="se-www-header-actions">
           <select
@@ -70,8 +141,8 @@ export default function MarketingShell({
               </option>
             ))}
           </select>
-          <a href="https://app.sendemail.ai" className="se-www-btn">
-            Console
+          <a href={ctaUrl} className="se-www-btn">
+            {ctaLabel}
           </a>
         </div>
       </header>
@@ -87,14 +158,29 @@ export default function MarketingShell({
       <main className="se-www-main">{children}</main>
 
       <footer className="se-www-footer">
-        <div className="se-www-footer-links">
-          {footerLinks.map((link) => (
-            <a key={`${link.href}-${link.label}`} href={link.href}>
-              {link.label}
-            </a>
-          ))}
-        </div>
-        <div>{navigation?.footer_note || 'SendEmail.ai'}</div>
+        {groups.length ? (
+          <div className="se-www-footer-groups">
+            {groups.map((group) => (
+              <div key={group.group || 'default'} className="se-www-footer-group">
+                {group.group ? <div className="se-www-footer-group-title">{group.group}</div> : null}
+                <div className="se-www-footer-links">
+                  {(group.items || []).map((link) => (
+                    <NavAnchor
+                      key={`${link.href}-${link.label}`}
+                      item={link}
+                      locale={locale}
+                      currentSlug={currentSlug}
+                      className=""
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <div className="se-www-footer-text se-www-vis-desktop">{footerText}</div>
+        <div className="se-www-footer-text se-www-vis-mobile">{footerTextMobile}</div>
+        {chrome.copyright_text ? <div className="se-www-footer-copy">{chrome.copyright_text}</div> : null}
       </footer>
     </div>
   );
