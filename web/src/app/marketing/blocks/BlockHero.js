@@ -9,28 +9,18 @@ export default function BlockHero({ fields }) {
     secondary_href,
   } = fields || {};
   return (
-    <section style={{ textAlign: 'center', marginBottom: 48 }}>
-      {eyebrow ? (
-        <div style={{ color: '#38bdf8', fontSize: 13, fontWeight: 700, letterSpacing: '0.04em', marginBottom: 8 }}>
-          {eyebrow}
-        </div>
-      ) : null}
-      {title ? <h1 style={{ fontSize: 38, fontWeight: 800, margin: '0 0 12px' }}>{title}</h1> : null}
-      {subtitle ? <p style={{ color: '#94a3b8', fontSize: 17, margin: '0 0 28px' }}>{subtitle}</p> : null}
-      <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+    <section className="se-www-hero">
+      {eyebrow ? <div className="se-www-hero-eyebrow">{eyebrow}</div> : null}
+      {title ? <h1>{title}</h1> : null}
+      {subtitle ? <p className="se-www-hero-sub">{subtitle}</p> : null}
+      <div className="se-www-hero-actions">
         {primary_label && primary_href ? (
-          <a
-            href={primary_href}
-            style={{ background: '#0284c7', color: '#fff', padding: '10px 16px', borderRadius: 6, textDecoration: 'none', fontSize: 14 }}
-          >
+          <a href={primary_href} className="se-www-btn">
             {primary_label}
           </a>
         ) : null}
         {secondary_label && secondary_href ? (
-          <a
-            href={secondary_href}
-            style={{ background: '#1e293b', color: '#e2e8f0', padding: '10px 16px', borderRadius: 6, textDecoration: 'none', fontSize: 14 }}
-          >
+          <a href={secondary_href} className="se-www-btn se-www-btn-outline">
             {secondary_label}
           </a>
         ) : null}

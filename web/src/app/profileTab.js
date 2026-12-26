@@ -13,6 +13,24 @@ export default function ProfileTab({ user, tenant, onRefresh }) {
     if (!r.ok) return setErr(d.error || 'Failed');
     setMsg('Saved successfully'); setCur(''); setNw(''); setCf(''); if (onRefresh) onRefresh();
   }
-  const inp = { width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1', marginBottom: 12, boxSizing: 'border-box' };
-  return (<div style={{ background: '#fff', padding: 22, borderRadius: 12, maxWidth: 520, color: '#0f172a' }}><h3 style={{ marginTop: 0, color: '#0f172a' }}>Profile &amp; Password ({user?.email})</h3><form onSubmit={save}><input style={inp} placeholder='Full Name' value={fullName} onChange={e => setFullName(e.target.value)} /><input style={inp} type='password' placeholder='Current Password (required to change password)' value={cur} onChange={e => setCur(e.target.value)} /><input style={inp} type='password' placeholder='New Password (min 8 chars)' value={nw} onChange={e => setNw(e.target.value)} /><input style={inp} type='password' placeholder='Confirm New Password' value={cf} onChange={e => setCf(e.target.value)} />{err && <div style={{ color: '#dc2626', marginBottom: 8 }}>{err}</div>}{msg && <div style={{ color: '#16a34a', marginBottom: 8 }}>{msg}</div>}<button disabled={busy} style={{ padding: '10px 18px', borderRadius: 8, border: 0, background: '#0f172a', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Saving...' : 'Save Changes'}</button></form></div>);
+  return (
+    <div className="se-profile-card">
+      <h3>Profile &amp; Password ({user?.email})</h3>
+      <form onSubmit={save}>
+        <label className="se-profile-label" htmlFor="se-profile-name">Full Name</label>
+        <input id="se-profile-name" className="se-profile-input" placeholder="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+        <label className="se-profile-label" htmlFor="se-profile-current">
+          Current Password <span className="se-profile-hint">(required to change password)</span>
+        </label>
+        <input id="se-profile-current" className="se-profile-input" type="password" placeholder="Current Password" value={cur} onChange={(e) => setCur(e.target.value)} />
+        <label className="se-profile-label" htmlFor="se-profile-new">New Password <span className="se-profile-hint">(min 8 chars)</span></label>
+        <input id="se-profile-new" className="se-profile-input" type="password" placeholder="New Password" value={nw} onChange={(e) => setNw(e.target.value)} />
+        <label className="se-profile-label" htmlFor="se-profile-confirm">Confirm New Password</label>
+        <input id="se-profile-confirm" className="se-profile-input" type="password" placeholder="Confirm New Password" value={cf} onChange={(e) => setCf(e.target.value)} />
+        {err && <div className="se-profile-err">{err}</div>}
+        {msg && <div className="se-profile-ok">{msg}</div>}
+        <button disabled={busy} className="se-profile-save">{busy ? 'Saving...' : 'Save Changes'}</button>
+      </form>
+    </div>
+  );
 }

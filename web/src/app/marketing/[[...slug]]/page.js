@@ -9,6 +9,7 @@ import {
 } from '../../../lib/cms';
 import MarketingShell from '../MarketingShell';
 import renderBlocks, { collectFaqSchemas } from '../blocks/renderBlocks';
+import HomeBelowHero, { homeNeedsDefaultSections } from '../HomeBelowHero';
 
 export async function generateMetadata({ params, searchParams }) {
   const p = await params;
@@ -93,6 +94,7 @@ export default async function MarketingPage({ params, searchParams }) {
             currencies: currencyPack?.currencies || [],
             defaultCurrency: currencyPack?.default_currency || 'USD',
           })}
+          {slug === 'home' && homeNeedsDefaultSections(page.blocks) ? <HomeBelowHero /> : null}
         </MarketingShell>
       </div>
     </>

@@ -3,13 +3,13 @@ export default function BlockFaq({ fields }) {
   const items = Array.isArray(fields?.items) ? fields.items : [];
   if (!heading && items.length === 0) return null;
   return (
-    <section style={{ marginBottom: 48, maxWidth: 720, marginLeft: 'auto', marginRight: 'auto', textAlign: 'left' }}>
-      {heading ? <h2 style={{ fontSize: 24, fontWeight: 700, marginBottom: 20 }}>{heading}</h2> : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <section className="se-www-faq">
+      {heading ? <h2 className="se-www-h2" style={{ marginBottom: 20 }}>{heading}</h2> : null}
+      <div className="se-www-faq-list">
         {items.map((item, i) => (
-          <details key={i} style={{ background: '#111827', border: '1px solid #1e293b', borderRadius: 8, padding: '12px 16px' }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>{item.question}</summary>
-            <p style={{ color: '#94a3b8', margin: '10px 0 0', fontSize: 14, lineHeight: 1.5 }}>{item.answer}</p>
+          <details key={i} className="se-www-faq-item">
+            <summary>{item.question}</summary>
+            <p>{item.answer}</p>
           </details>
         ))}
       </div>

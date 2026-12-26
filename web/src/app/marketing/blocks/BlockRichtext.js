@@ -15,13 +15,9 @@ export default function BlockRichtext({ fields }) {
     .map((p) => p.trim())
     .filter(Boolean);
   return (
-    <section style={{ marginBottom: 48, maxWidth: 720, marginLeft: 'auto', marginRight: 'auto', textAlign: 'left' }}>
+    <section className="se-www-prose">
       {paragraphs.map((p, i) => (
-        <p
-          key={i}
-          style={{ color: '#cbd5e1', fontSize: 16, lineHeight: 1.65 }}
-          dangerouslySetInnerHTML={{ __html: escapeHtml(p).replace(/\n/g, '<br/>') }}
-        />
+        <p key={i} dangerouslySetInnerHTML={{ __html: escapeHtml(p).replace(/\n/g, '<br/>') }} />
       ))}
     </section>
   );
