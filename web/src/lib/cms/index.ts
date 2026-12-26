@@ -1,6 +1,6 @@
 export { resolveLocaleFallback, resolveBlocksFallback } from './resolveLocaleFallback';
-export { getPage } from './getPage';
-export type { ResolvedMarketingPage } from './getPage';
+export { getPage, getPageResult } from './getPage';
+export type { ResolvedMarketingPage, GetPageResult } from './getPage';
 export { getNavigation } from './getNavigation';
 export type { ResolvedNavigation } from './getNavigation';
 export { getSettings } from './getSettings';

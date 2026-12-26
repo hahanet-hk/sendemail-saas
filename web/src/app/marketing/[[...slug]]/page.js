@@ -1,7 +1,7 @@
 import { draftMode } from 'next/headers';
 import { notFound } from 'next/navigation';
 import {
-  getPage,
+  getPageResult,
   getNavigation,
   getSettings,
   getCurrencies,
@@ -28,7 +28,12 @@ export async function generateMetadata({ params, searchParams }) {
   let page = null;
   let settings = { locales: ['en'] };
   try {
-    [page, settings] = await Promise.all([getPage(slug, lang, mode), getSettings(mode)]);
+    const [pageResult, nextSettings] = await Promise.all([
+      getPageResult(slug, lang, mode),
+      getSettings(mode).catch(() => ({ locales: ['en'] })),
+    ]);
+    page = pageResult.outcome === 'ok' ? pageResult.page : null;
+    settings = nextSettings || settings;
   } catch (err) {
     console.error('[marketing] metadata fetch failed', err instanceof Error ? err.message : 'error');
   }
@@ -57,15 +62,16 @@ export default async function MarketingPage({ params, searchParams }) {
   const { isEnabled } = await draftMode();
   const mode = isEnabled ? 'preview' : 'published';
 
-  let page;
-  let navigation;
-  let settings;
-  let currencyPack;
+  let pageResult = { outcome: 'unavailable' };
+  let navigation = { header_links: [], footer_links: [], footer_note: null };
+  let settings = { default_locale: 'en', locales: ['en'], gtm_container_id: null, meta_pixel_id: null };
+  let currencyPack = { currencies: [], default_currency: 'USD' };
   let siteChrome = DEFAULT_SITE_CHROME;
   let navItems = null;
+
   try {
-    [page, navigation, settings, currencyPack, siteChrome, navItems] = await Promise.all([
-      getPage(slug, lang, mode),
+    [pageResult, navigation, settings, currencyPack, siteChrome, navItems] = await Promise.all([
+      getPageResult(slug, lang, mode),
       getNavigation(lang, mode).catch((err) => {
         console.error('[marketing] navigation fetch failed', err instanceof Error ? err.message : 'error');
         return { header_links: [], footer_links: [], footer_note: null };
@@ -80,11 +86,12 @@ export default async function MarketingPage({ params, searchParams }) {
     ]);
   } catch (err) {
     console.error('[marketing] page fetch failed', err instanceof Error ? err.message : 'error');
-    notFound();
+    pageResult = { outcome: 'unavailable' };
   }
 
-  if (!page) notFound();
+  if (pageResult.outcome === 'missing') notFound();
 
+  const page = pageResult.outcome === 'ok' ? pageResult.page : null;
   const headerItems = resolveHeaderItems(navItems, navigation?.header_links);
   const footerGroups = groupFooterItems(resolveFooterItems(navItems, navigation?.footer_links));
 
@@ -95,8 +102,8 @@ export default async function MarketingPage({ params, searchParams }) {
     url: 'https://www.sendemail.ai',
   };
   const schemas = [orgSchema];
-  if (page.schema_jsonld) schemas.push(page.schema_jsonld);
-  schemas.push(...collectFaqSchemas(page.blocks));
+  if (page?.schema_jsonld) schemas.push(page.schema_jsonld);
+  if (page?.blocks) schemas.push(...collectFaqSchemas(page.blocks));
 
   return (
     <>
@@ -112,11 +119,13 @@ export default async function MarketingPage({ params, searchParams }) {
           footerGroups={footerGroups}
           draftMode={isEnabled}
         >
-          {renderBlocks(page.blocks, {
-            currencies: currencyPack?.currencies || [],
-            defaultCurrency: currencyPack?.default_currency || 'USD',
-          })}
-          {slug === 'home' && homeNeedsDefaultSections(page.blocks) ? <HomeBelowHero /> : null}
+          {page
+            ? renderBlocks(page.blocks, {
+                currencies: currencyPack?.currencies || [],
+                defaultCurrency: currencyPack?.default_currency || 'USD',
+              })
+            : null}
+          {slug === 'home' && (!page || homeNeedsDefaultSections(page.blocks)) ? <HomeBelowHero /> : null}
         </MarketingShell>
       </div>
     </>

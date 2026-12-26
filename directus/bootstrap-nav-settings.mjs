@@ -207,7 +207,13 @@ const HEADER_SEED = [
   { location: 'header', group: null, label: 'Pricing', href: '/pricing', visibility: 'both', sort: 30, open_in_new_tab: false, is_active: true },
   { location: 'header', group: null, label: 'Security', href: '/security', visibility: 'both', sort: 40, open_in_new_tab: false, is_active: true },
   { location: 'header', group: null, label: 'Docs', href: '/docs', visibility: 'both', sort: 50, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Desktop only', href: '/features', visibility: 'desktop_only', sort: 60, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Mobile only', href: '/docs', visibility: 'mobile_only', sort: 70, open_in_new_tab: false, is_active: true },
 ];
+
+const VISIBILITY_PROBE_SEED = HEADER_SEED.filter(
+  (item) => item.visibility === 'desktop_only' || item.visibility === 'mobile_only',
+);
 
 const WEB_READER_POLICIES = ['Public Reader Policy', 'Preview Reader Policy'];
 const READ_COLLECTIONS = ['site_settings', 'navigation_items'];
@@ -371,16 +377,39 @@ async function seedSiteSettingsIfEmpty(token) {
   console.log(`Seeded empty site_settings fields: ${Object.keys(patch).join(', ')}`);
 }
 
+async function findNavItem(token, label, visibility) {
+  const q = new URLSearchParams({
+    filter: JSON.stringify({
+      _and: [{ label: { _eq: label } }, { visibility: { _eq: visibility } }],
+    }),
+    limit: '1',
+    fields: 'id',
+  });
+  const existing = await req('GET', `/items/navigation_items?${q}`, { token });
+  return existing?.data?.[0]?.id ?? null;
+}
+
 async function seedNavigationItemsIfEmpty(token) {
   const existing = await req('GET', '/items/navigation_items?limit=1&fields=id', { token });
   if (Array.isArray(existing?.data) && existing.data.length > 0) {
-    console.log('navigation_items already has rows — skip seed');
+    console.log('navigation_items already has rows — skip full seed');
+  } else {
+    for (const item of HEADER_SEED) {
+      await req('POST', '/items/navigation_items', { token, body: item });
+    }
+    console.log(`Seeded ${HEADER_SEED.length} header navigation_items`);
     return;
   }
-  for (const item of HEADER_SEED) {
+
+  for (const item of VISIBILITY_PROBE_SEED) {
+    const id = await findNavItem(token, item.label, item.visibility);
+    if (id != null) {
+      console.log(`Visibility probe already present: ${item.label}`);
+      continue;
+    }
     await req('POST', '/items/navigation_items', { token, body: item });
+    console.log(`Seeded visibility probe: ${item.label}`);
   }
-  console.log(`Seeded ${HEADER_SEED.length} header navigation_items`);
 }
 
 async function ensureChromeRevalidateFlow(token) {

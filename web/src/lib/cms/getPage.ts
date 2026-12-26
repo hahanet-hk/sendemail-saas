@@ -1,5 +1,6 @@
 import 'server-only';
-import { directusFetch, type CmsTokenMode } from './client';
+import { directusFetchDetailed, type CmsTokenMode } from './client';
+import { CMS_CHROME_TIMEOUT_MS } from './chromeDefaults';
 import { resolveBlocksFallback, resolveLocaleFallback } from './resolveLocaleFallback';
 import type { DirectusPage, PageTranslation } from './directus-schema';
 
@@ -39,20 +40,35 @@ function ogImageUrl(value: PageTranslation['og_image']): string | null {
   return null;
 }
 
+export type GetPageResult =
+  | { outcome: 'ok'; page: ResolvedMarketingPage }
+  | { outcome: 'missing' }
+  | { outcome: 'unavailable' };
+
 export async function getPage(
   slug: string,
   locale: string,
   mode: CmsTokenMode,
 ): Promise<ResolvedMarketingPage | null> {
+  const result = await getPageResult(slug, locale, mode);
+  return result.outcome === 'ok' ? result.page : null;
+}
+
+export async function getPageResult(
+  slug: string,
+  locale: string,
+  mode: CmsTokenMode,
+): Promise<GetPageResult> {
   const filter: Record<string, unknown> = { slug: { _eq: slug } };
   if (mode === 'published') {
     filter.status = { _eq: 'published' };
   }
 
-  const data = await directusFetch<{ data: DirectusPage[] }>({
+  const fetched = await directusFetchDetailed<{ data: DirectusPage[] }>({
     mode,
     path: '/items/pages',
     tags: mode === 'published' ? [`cms:page:${slug}`, 'cms:sitemap'] : [],
+    timeoutMs: CMS_CHROME_TIMEOUT_MS,
     searchParams: {
       filter: JSON.stringify(filter),
       fields: PAGE_FIELDS,
@@ -63,15 +79,18 @@ export async function getPage(
     },
   });
 
-  const page = data?.data?.[0];
-  if (!page) return null;
+  if (fetched.outcome === 'unavailable') return { outcome: 'unavailable' };
+  if (fetched.outcome === 'missing') return { outcome: 'missing' };
+
+  const page = fetched.data?.data?.[0];
+  if (!page) return { outcome: 'missing' };
 
   const seo = resolveLocaleFallback<PageTranslation & Record<string, unknown>>(
     { translations: (page.translations || []) as Array<PageTranslation & Record<string, unknown>> },
     locale,
     'en',
   );
-  if (!seo) return null;
+  if (!seo) return { outcome: 'missing' };
 
   const rawBlocks = (page.blocks || [])
     .slice()
@@ -84,13 +103,16 @@ export async function getPage(
   const blocks = resolveBlocksFallback(rawBlocks, locale, 'en');
 
   return {
-    slug: page.slug,
-    status: page.status,
-    seo_title: (seo.seo_title as string) || null,
-    seo_description: (seo.seo_description as string) || null,
-    og_image: ogImageUrl(seo.og_image as PageTranslation['og_image']),
-    schema_jsonld: (seo.schema_jsonld as Record<string, unknown>) || null,
-    blocks,
-    locale,
+    outcome: 'ok',
+    page: {
+      slug: page.slug,
+      status: page.status,
+      seo_title: (seo.seo_title as string) || null,
+      seo_description: (seo.seo_description as string) || null,
+      og_image: ogImageUrl(seo.og_image as PageTranslation['og_image']),
+      schema_jsonld: (seo.schema_jsonld as Record<string, unknown>) || null,
+      blocks,
+      locale,
+    },
   };
 }
