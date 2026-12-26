@@ -22,17 +22,17 @@ export type ChromeNavItem = {
   href: string;
   location: 'header' | 'footer';
   group: string;
-  visibility: 'all' | 'desktop' | 'mobile';
+  visibility: 'both' | 'desktop_only' | 'mobile_only';
   sort: number;
   open_in_new_tab: boolean;
 };
 
 export const DEFAULT_HEADER_ITEMS: ChromeNavItem[] = [
-  { label: 'Home', href: '/', location: 'header', group: '', visibility: 'all', sort: 10, open_in_new_tab: false },
-  { label: 'Features', href: '/features', location: 'header', group: '', visibility: 'all', sort: 20, open_in_new_tab: false },
-  { label: 'Pricing', href: '/pricing', location: 'header', group: '', visibility: 'all', sort: 30, open_in_new_tab: false },
-  { label: 'Security', href: '/security', location: 'header', group: '', visibility: 'all', sort: 40, open_in_new_tab: false },
-  { label: 'Docs', href: '/docs', location: 'header', group: '', visibility: 'all', sort: 50, open_in_new_tab: false },
+  { label: 'Home', href: '/', location: 'header', group: '', visibility: 'both', sort: 10, open_in_new_tab: false },
+  { label: 'Features', href: '/features', location: 'header', group: '', visibility: 'both', sort: 20, open_in_new_tab: false },
+  { label: 'Pricing', href: '/pricing', location: 'header', group: '', visibility: 'both', sort: 30, open_in_new_tab: false },
+  { label: 'Security', href: '/security', location: 'header', group: '', visibility: 'both', sort: 40, open_in_new_tab: false },
+  { label: 'Docs', href: '/docs', location: 'header', group: '', visibility: 'both', sort: 50, open_in_new_tab: false },
 ];
 
 const UUID_RE =
@@ -76,9 +76,9 @@ export function isSafeHref(href: string): boolean {
 }
 
 export function normalizeVisibility(value: unknown): ChromeNavItem['visibility'] {
-  const raw = String(value || 'all').trim().toLowerCase();
-  if (raw === 'desktop' || raw === 'mobile') return raw;
-  return 'all';
+  const raw = String(value || 'both').trim().toLowerCase();
+  if (raw === 'desktop_only' || raw === 'mobile_only') return raw;
+  return 'both';
 }
 
 export function isTruthyFlag(value: unknown, defaultValue = false): boolean {
@@ -142,7 +142,7 @@ export function resolveHeaderItems(
         href: link.href,
         location: 'header' as const,
         group: '',
-        visibility: 'all' as const,
+        visibility: 'both' as const,
         sort: (index + 1) * 10,
         open_in_new_tab: /^https?:\/\//i.test(link.href),
       }));
@@ -164,7 +164,7 @@ export function resolveFooterItems(
         href: link.href,
         location: 'footer' as const,
         group: '',
-        visibility: 'all' as const,
+        visibility: 'both' as const,
         sort: (index + 1) * 10,
         open_in_new_tab: /^https?:\/\//i.test(link.href),
       }));
@@ -189,7 +189,7 @@ export function groupFooterItems(items: ChromeNavItem[]): Array<{ group: string;
 }
 
 export function visibilityClass(visibility: ChromeNavItem['visibility']): string {
-  if (visibility === 'desktop') return 'se-www-vis-desktop';
-  if (visibility === 'mobile') return 'se-www-vis-mobile';
+  if (visibility === 'desktop_only') return 'se-www-vis-desktop';
+  if (visibility === 'mobile_only') return 'se-www-vis-mobile';
   return 'se-www-vis-all';
 }

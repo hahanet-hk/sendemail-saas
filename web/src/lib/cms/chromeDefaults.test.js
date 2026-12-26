@@ -51,6 +51,7 @@ describe('navigation items', () => {
       header.map((item) => item.label),
       DEFAULT_HEADER_ITEMS.map((item) => item.label),
     );
+    assert.ok(header.every((item) => item.visibility === 'both'));
   });
 
   it('uses legacy navigation JSON when navigation_items are missing', () => {
@@ -72,7 +73,7 @@ describe('navigation items', () => {
           href: '/docs',
           location: 'footer',
           group: 'Product',
-          visibility: 'desktop',
+          visibility: 'desktop_only',
           sort: 2,
           is_active: true,
         }),
@@ -81,7 +82,7 @@ describe('navigation items', () => {
           href: 'https://app.sendemail.ai',
           location: 'footer',
           group: 'Product',
-          visibility: 'mobile',
+          visibility: 'mobile_only',
           sort: 1,
           is_active: true,
         }),
@@ -91,7 +92,17 @@ describe('navigation items', () => {
     const grouped = groupFooterItems(footer);
     assert.equal(grouped.length, 1);
     assert.equal(grouped[0].group, 'Product');
-    assert.equal(visibilityClass('desktop'), 'se-www-vis-desktop');
-    assert.equal(visibilityClass('mobile'), 'se-www-vis-mobile');
+    assert.equal(footer[0].visibility, 'mobile_only');
+    assert.equal(footer[1].visibility, 'desktop_only');
+    assert.equal(visibilityClass('desktop_only'), 'se-www-vis-desktop');
+    assert.equal(visibilityClass('mobile_only'), 'se-www-vis-mobile');
+    assert.equal(visibilityClass('both'), 'se-www-vis-all');
+  });
+
+  it('defaults missing or unknown visibility to both', () => {
+    const missing = normalizeNavItem({ label: 'Home', href: '/', is_active: true });
+    const unknown = normalizeNavItem({ label: 'Home', href: '/', visibility: 'all', is_active: true });
+    assert.equal(missing.visibility, 'both');
+    assert.equal(unknown.visibility, 'both');
   });
 });

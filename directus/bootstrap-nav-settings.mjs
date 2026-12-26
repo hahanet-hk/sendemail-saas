@@ -159,13 +159,13 @@ const NAV_ITEM_FIELDS = [
         interface: 'select-dropdown',
         options: {
           choices: [
-            { text: 'Desktop and mobile', value: 'all' },
-            { text: 'Desktop only', value: 'desktop' },
-            { text: 'Mobile only', value: 'mobile' },
+            { text: 'Desktop and mobile', value: 'both' },
+            { text: 'Desktop only', value: 'desktop_only' },
+            { text: 'Mobile only', value: 'mobile_only' },
           ],
         },
       },
-      schema: { length: 16, default_value: 'all' },
+      schema: { length: 16, default_value: 'both' },
     },
   ],
   [
@@ -202,11 +202,11 @@ const SITE_SEED = {
 };
 
 const HEADER_SEED = [
-  { location: 'header', group: null, label: 'Home', href: '/', visibility: 'all', sort: 10, open_in_new_tab: false, is_active: true },
-  { location: 'header', group: null, label: 'Features', href: '/features', visibility: 'all', sort: 20, open_in_new_tab: false, is_active: true },
-  { location: 'header', group: null, label: 'Pricing', href: '/pricing', visibility: 'all', sort: 30, open_in_new_tab: false, is_active: true },
-  { location: 'header', group: null, label: 'Security', href: '/security', visibility: 'all', sort: 40, open_in_new_tab: false, is_active: true },
-  { location: 'header', group: null, label: 'Docs', href: '/docs', visibility: 'all', sort: 50, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Home', href: '/', visibility: 'both', sort: 10, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Features', href: '/features', visibility: 'both', sort: 20, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Pricing', href: '/pricing', visibility: 'both', sort: 30, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Security', href: '/security', visibility: 'both', sort: 40, open_in_new_tab: false, is_active: true },
+  { location: 'header', group: null, label: 'Docs', href: '/docs', visibility: 'both', sort: 50, open_in_new_tab: false, is_active: true },
 ];
 
 const WEB_READER_POLICIES = ['Public Reader Policy', 'Preview Reader Policy'];

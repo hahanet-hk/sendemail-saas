@@ -8,8 +8,8 @@ function withLocale(href, locale) {
 }
 
 function visClass(visibility) {
-  if (visibility === 'desktop') return 'se-www-vis-desktop';
-  if (visibility === 'mobile') return 'se-www-vis-mobile';
+  if (visibility === 'desktop_only') return 'se-www-vis-desktop';
+  if (visibility === 'mobile_only') return 'se-www-vis-mobile';
   return '';
 }
 
@@ -58,19 +58,19 @@ export default function MarketingShell({
     headerItems?.length > 0
       ? headerItems
       : navigation?.header_links?.length > 0
-        ? navigation.header_links.map((link) => ({ ...link, visibility: 'all', open_in_new_tab: false }))
+        ? navigation.header_links.map((link) => ({ ...link, visibility: 'both', open_in_new_tab: false }))
         : [
-            { label: 'Home', href: '/', visibility: 'all' },
-            { label: 'Features', href: '/features', visibility: 'all' },
-            { label: 'Pricing', href: '/pricing', visibility: 'all' },
-            { label: 'Security', href: '/security', visibility: 'all' },
-            { label: 'Docs', href: '/docs', visibility: 'all' },
+            { label: 'Home', href: '/', visibility: 'both' },
+            { label: 'Features', href: '/features', visibility: 'both' },
+            { label: 'Pricing', href: '/pricing', visibility: 'both' },
+            { label: 'Security', href: '/security', visibility: 'both' },
+            { label: 'Docs', href: '/docs', visibility: 'both' },
           ];
   const groups =
     footerGroups?.length > 0
       ? footerGroups
       : navigation?.footer_links?.length
-        ? [{ group: '', items: navigation.footer_links.map((link) => ({ ...link, visibility: 'all' })) }]
+        ? [{ group: '', items: navigation.footer_links.map((link) => ({ ...link, visibility: 'both' })) }]
         : [];
 
   return (
